@@ -1,19 +1,11 @@
 import type { Server } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
-import {
-	AutomationError,
-	automationEvents,
-	type AutomationBridge,
-	type AutomationTarget,
-} from './bridge';
+import { AutomationError, automationEvents, type AutomationTarget } from './bridge';
+import type { BridgeEntry } from './connections';
 import type { AutomationGrant } from './store';
 
 const eventPath = '/automate/v1/events';
-export type BridgeEntry = {
-	connection: { target: AutomationTarget; bridge: AutomationBridge };
-	usedAt: number;
-	clients: number;
-};
+const maxPendingBytes = 1024 * 1024;
 
 export function attachAutomationEvents(
 	server: Server,
@@ -81,22 +73,24 @@ export function attachAutomationEvents(
 					});
 					const send = (event: string, data: unknown) => {
 						if (ws.readyState !== WebSocket.OPEN) return;
-						if (ws.bufferedAmount > 1024 * 1024)
+						if (ws.bufferedAmount >= maxPendingBytes)
 							return ws.close(1013, 'Consumer too slow');
-						ws.send(
-							JSON.stringify(
-								{ event, data, timestamp: Date.now() },
-								(name, value) =>
-									name === 'media' &&
-									value &&
-									typeof value === 'object' &&
-									'data' in value
-										? { ...value, data: undefined }
-										: value
-							)
+						const frame = JSON.stringify(
+							{ event, data, timestamp: Date.now() },
+							(name, value) =>
+								name === 'media' &&
+								value &&
+								typeof value === 'object' &&
+								'data' in value
+									? { ...value, data: undefined }
+									: value
 						);
+						if (ws.bufferedAmount + Buffer.byteLength(frame) > maxPendingBytes)
+							return ws.close(1013, 'Consumer too slow');
+						ws.send(frame);
 					};
 					const mayRead = () => {
+						if (ws.readyState !== WebSocket.OPEN) return false;
 						try {
 							identify(header);
 							return true;

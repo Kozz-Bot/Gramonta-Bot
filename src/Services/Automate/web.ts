@@ -1,7 +1,10 @@
 import { readHistoryPage } from './history-page';
 import express from 'express';
 import type { Server } from 'node:http';
-import { attachAutomationEvents, type BridgeEntry } from './events';
+import { attachAutomationEvents } from './events';
+import { createAccessPolicy, notFound, paymentRequired } from './access';
+import { createConnectionRegistry } from './connections';
+import { createRequestExecutor } from './execute';
 import type { createActivationStore } from '../TenantActivation/store';
 import type { createInstanceManager } from '../TenantActivation/instance-manager';
 import type { createZapoManager } from '../TenantActivation/zapo-manager';
@@ -17,7 +20,6 @@ import {
 	automationEvents,
 	createAutomationBridge,
 	publicStatus,
-	type AutomationTarget,
 } from './bridge';
 import {
 	parseCommandInput,
@@ -35,47 +37,41 @@ type Dependencies = {
 	activations: () => ReturnType<typeof createActivationStore>;
 	instances: () => ReturnType<typeof createInstanceManager>;
 	zapo: () => ReturnType<typeof createZapoManager>;
+	openStore?: typeof createAutomationStore;
+	connect?: typeof createAutomationBridge;
 };
-const noConnection = () =>
-	new AutomationError(
-		503,
-		'Vincule o WhatsApp da instância para usar a integração.',
-		'instance_unavailable'
-	);
-const notFound = () =>
-	new AutomationError(404, 'Instância não encontrada.', 'not_found');
-const invalidKey = () =>
-	new AutomationError(401, 'Chave de API inválida ou revogada.', 'invalid_key');
-const paymentRequired = () =>
-	new AutomationError(
-		403,
-		'A instância precisa de uma assinatura em vigência.',
-		'instance_inactive'
-	);
-
 export type AutomationPortal = ReturnType<typeof createAutomationPortal>;
 
 export function createAutomationPortal({
 	activations,
 	instances,
 	zapo,
+	openStore = createAutomationStore,
+	connect = createAutomationBridge,
 }: Dependencies) {
 	let storage: ReturnType<typeof createAutomationStore> | undefined;
-	const store = () => (storage ??= createAutomationStore());
+	const store = () => (storage ??= openStore());
 	const actor = (grant: AutomationGrant) =>
 		({ id: grant.accountId, role: 'customer' }) as const;
 	const activation = (grant: AutomationGrant) =>
 		activations().customerStatus(actor(grant), grant.activationId);
-	const active = (grant: AutomationGrant) =>
-		(activation(grant)?.paidThrough ?? 0) > Date.now();
 	const managed = (grant: AutomationGrant) =>
 		activations().customerZapo(actor(grant), grant.activationId);
-	const identify = (header?: string) => {
-		const grant = store().authenticate(header);
-		if (!grant) throw invalidKey();
-		if (!active(grant)) throw paymentRequired();
-		return grant;
-	};
+	const access = createAccessPolicy(
+		header => store().authenticate(header),
+		activation
+	);
+	const { identify, active } = access;
+	const connections = createConnectionRegistry(grant => {
+		const link = managed(grant);
+		return Promise.resolve().then(() =>
+			link
+				? zapo().automationTarget(link)
+				: instances().automationTarget(grant.accountId, grant.activationId)
+		);
+	}, connect);
+	const { targetFor, connectionFor } = connections;
+	const execute = createRequestExecutor(store, errorResponse);
 	const catalog = (
 		grant: AutomationGrant,
 		record: NonNullable<ReturnType<typeof activation>>
@@ -262,53 +258,9 @@ export function createAutomationPortal({
 		) => (res.headersSent ? next(error) : fail(res, error))
 	);
 
-	const bridges = new Map<string, BridgeEntry>();
-	const targets = new Map<
-		string,
-		{ until: number; value: Promise<AutomationTarget | null> }
-	>();
-	function targetFor(grant: AutomationGrant) {
-		const id = grant.activationId;
-		const cached = targets.get(id);
-		if (cached && cached.until > Date.now()) return cached.value;
-		const link = managed(grant);
-		const value = Promise.resolve().then(() =>
-			link
-				? zapo().automationTarget(link)
-				: instances().automationTarget(grant.accountId, id)
-		);
-		targets.set(id, { until: Date.now() + 5000, value });
-		return value;
-	}
-	async function connectionFor(grant: AutomationGrant) {
-		const target = await targetFor(grant);
-		if (!target?.address) throw noConnection();
-		const current = bridges.get(grant.activationId);
-		if (
-			current &&
-			JSON.stringify(current.connection.target) === JSON.stringify(target)
-		) {
-			current.usedAt = Date.now();
-			return current;
-		}
-		current?.connection.bridge.close();
-		const entry = {
-			connection: { target, bridge: createAutomationBridge(target) },
-			usedAt: Date.now(),
-			clients: 0,
-		};
-		bridges.set(grant.activationId, entry);
-		return entry;
-	}
-
 	// All consumers bind a customer's activation before they can access commands or ZAPO.
 	function tenantAccess(grant: AutomationGrant) {
-		const getRecord = () => {
-			const record = activation(grant);
-			if (!record) throw notFound();
-			if ((record.paidThrough ?? 0) <= Date.now()) throw paymentRequired();
-			return record;
-		};
+		const getRecord = () => access.requireActive(grant);
 		const commands = () => {
 			const record = getRecord();
 			const disabled = store().disabled(grant.activationId);
@@ -413,35 +365,6 @@ export function createAutomationPortal({
 		};
 	}
 
-	const rates = new Map<
-		string,
-		{ until: number; requests: number; running: number }
-	>();
-	function startRequest(grant: AutomationGrant) {
-		const id = grant.activationId;
-		let rate = rates.get(id);
-		if (!rate || rate.until <= Date.now()) {
-			rate = {
-				until: Date.now() + 60_000,
-				requests: 0,
-				running: rate?.running ?? 0,
-			};
-			rates.set(id, rate);
-		}
-		if (rate.requests >= 120 || rate.running >= 4)
-			throw new AutomationError(
-				429,
-				'Limite de requisições da instância atingido.',
-				'rate_limit'
-			);
-		rate.requests++;
-		rate.running++;
-		return () => {
-			const existing = rates.get(id);
-			if (existing) existing.running--;
-		};
-	}
-
 	type Endpoint = (
 		req: express.Request,
 		grant: AutomationGrant
@@ -453,10 +376,10 @@ export function createAutomationPortal({
 		(handler: Endpoint, write = false): express.RequestHandler =>
 		async (req, res) => {
 			let finish: (() => void) | undefined;
-			let claim: { id: string; key: string } | undefined;
 			try {
 				const grant = identify(req.get('authorization'));
-				finish = startRequest(grant);
+				finish = access.startRequest(grant);
+				let request = null;
 				if (write) {
 					const requestKey = req.get('idempotency-key');
 					if (!requestKey || !/^[A-Za-z0-9_.:-]{1,128}$/.test(requestKey))
@@ -465,30 +388,16 @@ export function createAutomationPortal({
 							'Informe um Idempotency-Key para esta operação.',
 							'idempotency_required'
 						);
-					const previous = store().claim(
-						grant.activationId,
-						requestKey,
-						JSON.stringify([req.path, req.body])
-					);
-					if (previous.state === 'conflict' || previous.state === 'pending')
-						throw new AutomationError(
-							409,
-							'O identificador já está associado a uma operação.',
-							'idempotency_' + previous.state,
-							previous.state === 'pending'
-						);
-					if (previous.state === 'done')
-						return res.status(previous.status).json(previous.body);
-					claim = { id: grant.activationId, key: requestKey };
+					request = {
+						activationId: grant.activationId,
+						key: requestKey,
+						fingerprint: JSON.stringify([req.path, req.body]),
+					};
 				}
-				const result = await handler(req, grant);
-				const body = { data: result ?? null };
-				if (claim) store().finish(claim.id, claim.key, 200, body);
-				res.json(body);
-			} catch (error) {
-				const { status, body } = errorResponse(error);
-				if (claim) store().finish(claim.id, claim.key, status, body);
+				const { status, body } = await execute(request, () => handler(req, grant));
 				res.status(status).json(body);
+			} catch (error) {
+				fail(res, error);
 			} finally {
 				finish?.();
 			}
@@ -621,18 +530,11 @@ export function createAutomationPortal({
 			connectionFor,
 			targetFor,
 			sweep() {
-				const now = Date.now();
-				for (const [id, entry] of bridges)
-					if (!entry.clients && entry.usedAt + 120_000 < now) {
-						entry.connection.bridge.close();
-						bridges.delete(id);
-					}
-				for (const [id, entry] of targets) if (entry.until < now) targets.delete(id);
-				for (const [id, entry] of rates)
-					if (!entry.running && entry.until < now) rates.delete(id);
+				connections.sweep();
+				access.sweep();
 			},
 			dispose() {
-				for (const entry of bridges.values()) entry.connection.bridge.close();
+				connections.dispose();
 				storage?.close();
 			},
 		});

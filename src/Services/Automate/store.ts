@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createRequestRepository } from './request-repository';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 export type AutomationGrant = { activationId: string; accountId: string };
@@ -10,7 +11,7 @@ export const automationFile = () =>
 		? path.resolve('../../../automate.sqlite')
 		: path.resolve('.runtime/tenant-activation/automate.sqlite');
 
-export function createAutomationStore(file = automationFile()) {
+export function createAutomationStore(file = automationFile(), clock = Date.now) {
 	mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 	closeSync(openSync(file, 'a', 0o600));
 	chmodSync(file, 0o600);
@@ -56,17 +57,6 @@ export function createAutomationStore(file = automationFile()) {
 	const byKey = db.prepare(
 		'SELECT activation_id AS activationId, account_id AS accountId FROM api_keys WHERE digest = ?'
 	);
-	const claim = db.prepare(
-		'INSERT OR IGNORE INTO automation_requests VALUES (?, ?, ?, ?, NULL, NULL)'
-	);
-	const previous = db.prepare(
-		'SELECT digest, status, response FROM automation_requests WHERE activation_id = ? AND request_key = ?'
-	);
-	const result = db.prepare(
-		'UPDATE automation_requests SET status = ?, response = ? WHERE activation_id = ? AND request_key = ?'
-	);
-	const cleanup = db.prepare('DELETE FROM automation_requests WHERE created_at < ?');
-	let cleanupAt = 0;
 	return {
 		disabled: (id: string) =>
 			new Set(disabled.all(id).map(row => String(row.module))),
@@ -90,27 +80,7 @@ export function createAutomationStore(file = automationFile()) {
 				? (byKey.get(hash(token)) as AutomationGrant | undefined)
 				: undefined;
 		},
-		claim(id: string, requestKey: string, fingerprint: string) {
-			const now = Date.now();
-			if (now >= cleanupAt) {
-				cleanup.run(now - 86_400_000);
-				cleanupAt = now + 60_000;
-			}
-			const digest = hash(fingerprint);
-			if (claim.run(id, requestKey, digest, now).changes)
-				return { state: 'new' } as const;
-			const row = previous.get(id, requestKey);
-			if (row?.digest !== digest) return { state: 'conflict' } as const;
-			if (row.status === null) return { state: 'pending' } as const;
-			return {
-				state: 'done',
-				status: Number(row.status),
-				body: JSON.parse(String(row.response)),
-			} as const;
-		},
-		finish(id: string, requestKey: string, status: number, body: object) {
-			result.run(status, JSON.stringify(body), id, requestKey);
-		},
+		...createRequestRepository(db, clock),
 		close: () => db.close(),
 	};
 }

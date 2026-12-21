@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { createModule } from 'kozz-module-maker';
+import { AutomationError } from './error';
+
+export { AutomationError } from './error';
 
 export type AutomationTarget = {
 	address: string;
@@ -36,18 +39,6 @@ export const publicStatus = (data: any) => ({
 	registered: data?.registered === true,
 	ready: data?.ready === true,
 });
-
-export class AutomationError extends Error {
-	constructor(
-		readonly status: number,
-		message: string,
-		readonly code: string,
-		readonly uncertain = false,
-		readonly operationId?: string
-	) {
-		super(message);
-	}
-}
 
 export function createAutomationBridge(target: AutomationTarget) {
 	const name = 'kozz-automate-' + randomUUID();

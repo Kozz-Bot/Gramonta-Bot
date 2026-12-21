@@ -302,10 +302,21 @@ O WhatsApp precisa estar vinculado e disponível para ações e consultas a chat
 
 Base HTTPS em `/wpp/automate/v1`. Use `Authorization: Bearer SUA_CHAVE`.
 Rotas POST recebem JSON e exigem `Idempotency-Key`. Reutilize o mesmo
-identificador e o mesmo corpo para repetir uma requisição após perder a resposta.
-O servidor conserva o resultado por até 24 horas e impede que outro corpo use o
-mesmo identificador. Trate `uncertain: true` como resultado a verificar pela
-API ou pelos eventos antes de tentar com outro identificador.
+identificador, caminho e corpo JSON para repetir uma requisição após perder a
+resposta. Espaços fora dos valores não importam; preserve a ordem dos campos e
+dos itens de listas. Enquanto a chave estiver registrada para a instância, um
+pedido diferente recebe `409 idempotency_conflict`.
+
+Resultados sem incerteza ficam disponíveis por pelo menos 24 horas a partir
+da primeira requisição e depois podem ser removidos. Uma nova submissão após
+essa janela pode executar de novo. Resultados marcados com `uncertain: true`
+e chaves sem resultado gravado não expiram pela limpeza automática. `409
+idempotency_pending` indica que o servidor ainda está processando o pedido;
+`409 idempotency_uncertain` indica que não há confirmação registrada e a
+execução não pôde ser observada por este servidor. Ambos bloqueiam novo envio
+com a mesma chave. Consulte a conversa ou o histórico quando aplicável antes de
+tentar com outra chave; uma falta de confirmação não significa que nada foi
+enviado.
 
 | Método e caminho | Uso |
 | --- | --- |
@@ -338,13 +349,25 @@ existente do WhatsApp e do [OwnerMCP](../OwnerMCP/README.md).
 
 Abra `wss://gramont.digital/wpp/automate/v1/events` em um cliente que possa
 configurar o cabeçalho `Authorization` no upgrade. A primeira mensagem
-`connected` inclui a lista de eventos. A assinatura no gateway pode levar
-alguns segundos para começar a encaminhar. Os quadros JSON têm
-`{ event, data, timestamp }` e incluem conexão, mensagens, recibos, alterações,
-reações, enquetes, grupos, presença e digitação. Baixe os anexos pela API de
-mensagens. A conexão entrega eventos ao vivo. Use o histórico da API para
-recuperar mensagens após uma desconexão e o código `1008` para detectar
-expiração ou revogação do acesso.
+`connected` inclui a lista de eventos, mas não confirma que o gateway já
+começou a encaminhá-los. Os quadros JSON têm `{ event, data, timestamp }` e
+incluem conexão, mensagens, recibos, alterações, reações, enquetes, grupos,
+presença e digitação. Baixe os anexos pela API de mensagens.
+
+O fluxo é ao vivo: não há cursor, reenvio nem garantia de entrega. Podem
+existir lacunas ao abrir o WebSocket, após uma desconexão e durante a
+reconexão da ponte com o gateway, mesmo se o WebSocket continuar aberto.
+Para reconciliar mensagens, consulte `GET /chats/{chatId}/messages` e
+compare os IDs com os já recebidos; use a rota de mensagem individual para
+buscar detalhes de um ID conhecido. O histórico contém apenas as mensagens
+disponíveis na instância e não reproduz todos os eventos, como digitação,
+presença ou recibos.
+
+Se a assinatura expirar ou a chave for revogada, o WebSocket fecha com `1008`:
+verifique o acesso antes de reconectar. `1012` indica que a
+instância ficou indisponível ou mudou de destino. `1013` indica que o próximo
+quadro ultrapassaria o limite de fila do cliente (1 MiB); drene os eventos a
+tempo, reconecte com espera e recupere as mensagens disponíveis pelo histórico.
 
 ### Operação
 
@@ -355,6 +378,10 @@ bot. Nenhum novo processo PM2 permanente é necessário. Mudanças completas na
 integração exigem compilar a aplicação, o gateway Kozz, o ZAPO e o API Gateway
 externo. Reinicie os processos correspondentes, incluindo os pares de clientes
 ativos que usam o código compartilhado, preservando as sessões.
+
+Não execute versões antigas e novas deste adaptador contra o mesmo SQLite na
+transição. A limpeza antiga também apaga chaves sem confirmação depois de
+24 horas; voltar a essa versão reabre a possibilidade de reenvio dessas chaves.
 
 ## Assistente de IA do Kozz Connect
 
