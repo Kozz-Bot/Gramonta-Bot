@@ -489,6 +489,20 @@ após reinício e painel, com portas locais efêmeras e transporte simulado.
 `npm test` roda os testes Node do Gramonta sobre os artefatos já construídos;
 para checar a origem dos artefatos, use `verify:connect`.
 
+| Consumidor | Dependências do workspace ou ligações entre processos |
+| --- | --- |
+| Boundary Maker e Module Maker | `kozz-types` via `file:../kozz-types` |
+| Gateway Kozz | Types e Module Maker como dependências `file:`; aliases `src` apontam para o build novo |
+| ZAPO | Types e Boundary Maker via `file:`; implementa a integração WhatsApp sem `kozz-baileys` |
+| Gramonta e workers | Types e Module Maker via `file:`; Gateway Kozz e ZAPO executam separadamente, com namespace por tenant |
+| Kozz API | Importa o roteador compilado de contas do Gramonta; a extração das regras e dos bancos continua pendente |
+| API-Gateway | O seletor usa `src/gateway.cjs` do `kozz-api` e `http-proxy-middleware` v2 do próprio gateway; o teste não carrega a configuração privada |
+
+Antes de integrar esta revisão em um checkout de produção, faça backup dos
+JSONs locais de handlers. Eles deixaram de ser versionados; uma atualização do
+checkout pode remover cópias antes rastreadas. Não substitua o estado local por
+fixtures e não restaure esses dados no Git.
+
 O GitHub Actions roda no repositório privado `kozz-api`, para que os testes
 não precisem carregar código privado em um workflow público. Os SHAs completos
 dos checkouts irmãos ficam no próprio workflow `verify-connect.yml`; o SHA da
