@@ -490,11 +490,10 @@ após reinício e painel, com portas locais efêmeras e transporte simulado.
 para checar a origem dos artefatos, use `verify:connect`.
 
 O GitHub Actions roda no repositório privado `kozz-api`, para que os testes
-não precisem carregar código privado em um workflow público. Configure
-`CONNECT_{TYPES,BOUNDARY_MAKER,MODULE_MAKER,GATEWAY,ZAPO,GRAMONTA,EDGE}_SHA`
-nesse repositório com os SHAs completos publicados. O próprio SHA da API é o
-da execução do workflow. Após atualizar a matriz, dispare o workflow nesse
-repositório. Não use um runner de produção.
+não precisem carregar código privado em um workflow público. Os SHAs completos
+dos checkouts irmãos ficam no próprio workflow `verify-connect.yml`; o SHA da
+API é o da execução. Após publicar um novo candidato, atualize os respectivos
+SHAs no workflow do `kozz-api`. Não use um runner de produção.
 
 ### Matriz de borda e reversão
 
