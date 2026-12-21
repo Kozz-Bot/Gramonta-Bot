@@ -46,9 +46,9 @@ snapshot() {
 		git -C "$source" ls-files -z --deduplicate --cached --others --exclude-standard > "$root/source-files"
 	fi
 	while IFS= read -r -d '' file; do
-		# The external gateway's real route configuration is host-local.
+		# Copy the public edge implementation, never the host's route configuration.
 		if [[ $package == ../API-Gateway ]]; then
-			case "$file" in package.json|package-lock.json) ;; *) continue ;; esac
+			case "$file" in package.json|package-lock.json|tsconfig.json|src/index.ts|src/server.ts|src/Proxy/index.ts) ;; *) continue ;; esac
 		fi
 		allowed "$file" || continue
 		[[ -f $source/$file && ! -L $source/$file ]] || continue
@@ -132,5 +132,15 @@ node_suite() {
 	done
 	node_suite gramonta 249 "${other[@]}"
 )
-(cd ../API-Gateway && npm_ci)
+(
+	cd ../API-Gateway
+	mkdir -p src/Router
+	cat >src/Router/routes.ts <<'ROUTES'
+import type { ProxyRoute } from '../Proxy';
+// Runtime routes are supplied by the host. Integration tests inject loopback routes.
+export const ROUTES: ProxyRoute[] = [];
+ROUTES
+	npm_ci
+	npm_run build -- --noEmitOnError
+)
 (cd instances/kozz-api && npm_ci && node_suite kozz-api 3 test/*.test.cjs)

@@ -496,7 +496,7 @@ para checar a origem dos artefatos, use `verify:connect`.
 | ZAPO | Types e Boundary Maker via `file:`; implementa a integração WhatsApp sem `kozz-baileys` |
 | Gramonta e workers | Types e Module Maker via `file:`; Gateway Kozz e ZAPO executam separadamente, com namespace por tenant |
 | Kozz API | Importa o roteador compilado de contas do Gramonta; a extração das regras e dos bancos continua pendente |
-| API-Gateway | O seletor usa `src/gateway.cjs` do `kozz-api` e `http-proxy-middleware` v2 do próprio gateway; o teste não carrega a configuração privada |
+| API-Gateway | O seletor usa `src/gateway.cjs` do `kozz-api` e `http-proxy-middleware` v2 do próprio gateway; o verificador compila o servidor da borda com rotas sintéticas |
 
 Antes de integrar esta revisão em um checkout de produção, faça backup dos
 JSONs locais de handlers. Eles deixaram de ser versionados; uma atualização do
@@ -518,7 +518,8 @@ SHAs no workflow do `kozz-api`. Não use um runner de produção.
 | Assistente, painel do proprietário, Automate REST e WebSocket | Gramonta | Gramonta |
 | MCP do proprietário e de clientes, OAuth e `/.well-known/oauth-*` | Gramonta | Gramonta |
 
-O teste de proxy de `kozz-api` compõe `http-proxy-middleware` do API-Gateway
-com destinos simulados: valida o conjunto de rotas e remove o seletor para
-confirmar a volta de `/wpp/conta/api/session` ao destino legado. Não carrega
-as rotas privadas do servidor nem ensaia alterações no proxy/PM2 em produção.
+O teste do `kozz-api` inicia o servidor compilado do API-Gateway com destinos
+simulados em loopback. Verifica o redirecionamento, rotas HTTP de conta e do
+runtime, discovery OAuth e o WebSocket do Automate com o seletor ligado e
+desligado. As rotas de conta voltam ao legado quando a opção é desligada.
+O teste não carrega rotas privadas nem altera o proxy/PM2 em produção.
