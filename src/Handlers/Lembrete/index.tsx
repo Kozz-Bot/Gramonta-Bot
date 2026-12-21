@@ -18,11 +18,11 @@ import { reportCommandOutcome } from '../../Services/OwnerAI/contracts';
 import { registerReminderContract } from './ai';
 import { currentChatScope } from '../../Services/ChatCommands/scope';
 
-export const startLembreteHandler = () => {
+export const startLembreteHandler = (boundary = 'kozz-zapo') => {
 	registerReminderContract();
 	let store: ReturnType<typeof createReminderStore>;
 	try {
-		store = createReminderStore();
+		store = createReminderStore(undefined, boundary);
 	} catch {
 		console.error(
 			'[Lembrete] Agenda inválida; módulo não iniciado para preservar os dados.'
@@ -45,7 +45,7 @@ export const startLembreteHandler = () => {
 				event = `reply_resource/${payload.request.id}`;
 		};
 		runtime.socket.onAnyOutgoing(capture);
-		const request = runtime.ask.boundary('kozz-zapo', resource, args);
+		const request = runtime.ask.boundary(boundary, resource, args);
 		runtime.socket.offAnyOutgoing(capture);
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
@@ -136,12 +136,12 @@ export const startLembreteHandler = () => {
 			try {
 				const chatId = r.message.chatId || r.message.to;
 				if (
-					r.message.boundaryName !== 'kozz-zapo' ||
+					r.message.boundaryName !== boundary ||
 					!chatId ||
 					(!chatId.endsWith('@g.us') && !isPersonId(chatId))
 				)
 					throw new ReminderError(
-						'Use !lembrete em um chat do WhatsApp do Gramonta.'
+						'Use !lembrete em um chat desta instância do WhatsApp.'
 					);
 				const original = /^[!\/]lembrete(?:\s+|$)([\s\S]*)$/i.exec(
 					r.message.body || ''
@@ -155,7 +155,7 @@ export const startLembreteHandler = () => {
 				if (method === 'help' || (method === 'default' && !query))
 					return r.reply(<Help />);
 				if (method === 'lista')
-					return r.reply(<List reminders={store.list('kozz-zapo', chatId)} />);
+					return r.reply(<List reminders={store.list(boundary, chatId)} />);
 				if (['default', 'fallback', 'criar'].includes(method)) {
 					const parsed = parseReminder(method === 'criar' ? arg : query);
 					if (currentChatScope() && parsed.private)
@@ -176,7 +176,7 @@ export const startLembreteHandler = () => {
 					);
 					const now = Date.now();
 					const reminder = store.create({
-						boundary: 'kozz-zapo',
+						boundary,
 						chatId,
 						chatName: (r.message.groupName || 'de origem').slice(0, 120),
 						owner,
@@ -201,7 +201,7 @@ export const startLembreteHandler = () => {
 					);
 				const id = match[1],
 					extra = match[2]?.trim();
-				const reminder = store.get('kozz-zapo', chatId, id);
+				const reminder = store.get(boundary, chatId, id);
 				if (method === 'ver' || (method === 'pessoas' && !extra))
 					return r.reply(<Card reminder={reminder} />);
 				const actor = await identify(r.message.from);
@@ -210,7 +210,7 @@ export const startLembreteHandler = () => {
 					return r.reply(
 						<Card
 							reminder={store.change(
-								'kozz-zapo',
+								boundary,
 								chatId,
 								id,
 								actor,
@@ -234,7 +234,7 @@ export const startLembreteHandler = () => {
 					return r.reply(
 						<Card
 							reminder={store.change(
-								'kozz-zapo',
+								boundary,
 								chatId,
 								id,
 								actor,
@@ -256,7 +256,7 @@ export const startLembreteHandler = () => {
 					return r.reply(
 						<Card
 							reminder={store.change(
-								'kozz-zapo',
+								boundary,
 								chatId,
 								id,
 								actor,
@@ -293,7 +293,7 @@ export const startLembreteHandler = () => {
 		address: `${process.env.GATEWAY_URL}`,
 		customSocketPath: process.env.SOCKET_PATH,
 		commands: {
-			boundariesToHandle: ['kozz-zapo'],
+			boundariesToHandle: [boundary],
 			methods: {
 				...execute('default'),
 				...execute('fallback'),

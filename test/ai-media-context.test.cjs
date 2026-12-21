@@ -20,6 +20,7 @@ const requester = () => ({
 	message: {
 		id: 'request',
 		chatId: '123@g.us',
+		boundaryId: 'synthetic-boundary',
 		boundaryName: 'kozz-zapo',
 		namespace: 'default',
 	},

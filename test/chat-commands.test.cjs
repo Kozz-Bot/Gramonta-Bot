@@ -273,6 +273,13 @@ test('any member creates a real reminder immediately, preserves recipients, and 
 	assert.equal(reminder.localOnly, true);
 	assert.equal(reminder.private, false);
 	assert.equal(reminder.owner.id, '111@s.whatsapp.net');
+	const blocked = await executeChatTool(r, 'chat_create_reminder', {
+		duration: '1m',
+		text: 'Outro lembrete',
+		recipientIds: [],
+	});
+	assert.match(blocked.content, /30 minutos/);
+	assert.equal(f.store.list('kozz-zapo', '123@g.us').length, 1);
 	assert.deepEqual(
 		reminder.recipients.map(p => p.id),
 		['222@s.whatsapp.net']
@@ -342,6 +349,42 @@ test('tools reject forged destination/identity, foreign recipients, recursive co
 		['22@lid']
 	);
 });
+test('tenant tools require the worker own WhatsApp origin and a current AI plan', async t => {
+	const f = fixture(t);
+	const env = {
+		KOZZ_TENANT_ID: 'client-a',
+		KOZZ_TENANT_AI_ENABLED: 'true',
+		KOZZ_TENANT_PAID_THROUGH: String(Date.now() + 60_000),
+	};
+	for (const [key, value] of Object.entries(env)) {
+		const previous = process.env[key];
+		t.after(() => {
+			if (previous === undefined) delete process.env[key];
+			else process.env[key] = previous;
+		});
+		process.env[key] = value;
+	}
+	const origin = {
+		namespace: 'tenant-client-a',
+		boundaryName: 'kozz-zapo-client-a',
+	};
+	const list = patch =>
+		executeChatTool(f.requester({ ...origin, ...patch }), 'chat_list_commands', {
+			module: 'lembrete',
+		});
+	assert.equal(JSON.parse((await list()).content)[0].name, 'lembrete');
+	for (const patch of [
+		{ namespace: 'tenant-client-b' },
+		{ namespace: undefined },
+		{ boundaryName: 'kozz-zapo-client-b' },
+		{ namespace: 'default', boundaryName: 'kozz-zapo' },
+		{ boundaryId: undefined },
+	])
+		await assert.rejects(list(patch), /chat original/);
+	process.env.KOZZ_TENANT_PAID_THROUGH = String(Date.now() - 1);
+	await assert.rejects(list(), /adicional de IA vigente/);
+});
+
 test('real command dispatch preserves caller permissions and original media, and strips foreign quotes', async t => {
 	const f = fixture(t),
 		captured = [];

@@ -1,10 +1,10 @@
 import { BlockList, isIP } from 'node:net';
 import { lookup } from 'node:dns/promises';
 
-export class DownloadError extends Error {}
+export class DownloadError extends Error { }
 export type DownloadMode = 'video' | 'audio';
 export const MAX_BYTES = 32 * 1024 * 1024;
-export const MAX_SECONDS = 600;
+export const MAX_SECONDS = 1200;
 
 export const youtubeUrl = (input: string) => {
 	const host = new URL(input).hostname;

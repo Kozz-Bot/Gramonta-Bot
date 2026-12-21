@@ -38,6 +38,11 @@ export const Help = () => (
 			<Bold>d</Bold> = dias.
 		</Line>
 		<Line>Também vale 30s ou 2d. Você pode agendar de 10 segundos a 365 dias.</Line>
+		<Line>
+			Em cada grupo, espere 30 minutos entre cadastros. O grupo pode criar até 3
+			lembretes por dia, no horário de Brasília. O limite é compartilhado por todos,
+			inclusive pela IA; cancelar não libera a cota.
+		</Line>
 		<Line />
 		<Line>
 			<Bold>👥 Quer lembrar outras pessoas do grupo?</Bold>

@@ -1,4 +1,5 @@
 import { createMethod, createModule } from 'kozz-module-maker';
+import { tagMember } from 'kozz-module-maker/dist/InlineCommands';
 import { useJsonDB } from 'src/Utils/StaticJsonDb';
 import { randomUUID } from 'crypto';
 import { ContactPayload } from 'kozz-types';
@@ -29,10 +30,16 @@ const waterDb = useJsonDB<Water, 'water'>(
 	'./src/Handlers/Water/waterDB.json'
 );
 
+const groupStore = (chatId: string) => {
+	if (!process.env.KOZZ_TENANT_ID)
+		return chatId === __WATER_GROUP_ID__ ? waterDb : null;
+	if (!/^\d+(?:-\d+)?@g\.us$/.test(chatId)) return null;
+	return useJsonDB<Water, 'water'>('water', `.runtime/water/${chatId}.json`);
+};
+
 const defaultMethod = createMethod('fallback', requester => {
-	if (requester.message.chatId !== __WATER_GROUP_ID__) {
-		return;
-	}
+	const waterDb = groupStore(requester.message.chatId);
+	if (!waterDb) return;
 
 	const parseableAmount = requester.rawCommand!.query;
 	if (!parseableAmount) {
@@ -54,6 +61,9 @@ const defaultMethod = createMethod('fallback', requester => {
 		return requester.reply(<InvalidUnit unit={unit} />);
 	}
 
+	if (!Number.isFinite(amount) || amount <= 0)
+		return requester.reply(<NoWaterAmount />);
+
 	if (unit === 'l') {
 		amount = amount * 1000;
 	}
@@ -69,9 +79,8 @@ const defaultMethod = createMethod('fallback', requester => {
 });
 
 const total = createMethod('total', requester => {
-	if (requester.message.chatId !== __WATER_GROUP_ID__) {
-		return;
-	}
+	const waterDb = groupStore(requester.message.chatId);
+	if (!waterDb) return;
 
 	const drinks = waterDb
 		.getAllEntities()
@@ -87,9 +96,8 @@ const total = createMethod('total', requester => {
 });
 
 const history = createMethod('history', requester => {
-	if (requester.message.chatId !== __WATER_GROUP_ID__) {
-		return;
-	}
+	const waterDb = groupStore(requester.message.chatId);
+	if (!waterDb) return;
 
 	const drinks = waterDb
 		.getAllEntities()
@@ -107,9 +115,8 @@ const history = createMethod('history', requester => {
 });
 
 const ranking = createMethod('ranking', async requester => {
-	if (requester.message.chatId !== __WATER_GROUP_ID__) {
-		return;
-	}
+	const waterDb = groupStore(requester.message.chatId);
+	if (!waterDb) return;
 
 	const ranking: Record<string, number> = {};
 
@@ -124,13 +131,16 @@ const ranking = createMethod('ranking', async requester => {
 			.sort((a, b) => b[1] - a[1])
 			.map(async ([id, count]) => {
 				const contactInfo = await requester.ask.boundary(
-					'kozz-baileys',
+					requester.message.boundaryId,
 					'contact_info',
 					{ id }
 				);
 				const publicName =
 					(contactInfo.response as ContactPayload | null)?.publicName || id;
-				return [publicName.split(' ')[0], count] as [string, number];
+				return [
+					process.env.KOZZ_TENANT_ID ? tagMember(id) : publicName.split(' ')[0],
+					count,
+				] as [string, number];
 			})
 	);
 
@@ -138,9 +148,8 @@ const ranking = createMethod('ranking', async requester => {
 });
 
 const monthly = createMethod('monthly', async requester => {
-	if (requester.message.chatId !== __WATER_GROUP_ID__) {
-		return;
-	}
+	const waterDb = groupStore(requester.message.chatId);
+	if (!waterDb) return;
 
 	const ranking: Record<string, number> = {};
 
@@ -161,14 +170,17 @@ const monthly = createMethod('monthly', async requester => {
 			.sort((a, b) => b[1] - a[1])
 			.map(async ([id, count]) => {
 				const contactInfo = await requester.ask.boundary(
-					'kozz-baileys',
+					requester.message.boundaryId,
 					'contact_info',
 					{ id }
 				);
 				const publicName =
 					(contactInfo.response as ContactPayload | null)?.publicName || id;
 
-				return [publicName.split(' ')[0], count] as [string, number];
+				return [
+					process.env.KOZZ_TENANT_ID ? tagMember(id) : publicName.split(' ')[0],
+					count,
+				] as [string, number];
 			})
 	);
 
@@ -180,9 +192,8 @@ const monthly = createMethod('monthly', async requester => {
 });
 
 const weekly = createMethod('weekly', async requester => {
-	if (requester.message.chatId !== __WATER_GROUP_ID__) {
-		return;
-	}
+	const waterDb = groupStore(requester.message.chatId);
+	if (!waterDb) return;
 
 	const ranking: Record<string, number> = {};
 
@@ -211,14 +222,17 @@ const weekly = createMethod('weekly', async requester => {
 			.sort((a, b) => b[1] - a[1])
 			.map(async ([id, count]) => {
 				const contactInfo = await requester.ask.boundary(
-					'kozz-baileys',
+					requester.message.boundaryId,
 					'contact_info',
 					{ id }
 				);
 				const publicName =
 					(contactInfo.response as ContactPayload | null)?.publicName || id;
 
-				return [publicName.split(' ')[0], count] as [string, number];
+				return [
+					process.env.KOZZ_TENANT_ID ? tagMember(id) : publicName.split(' ')[0],
+					count,
+				] as [string, number];
 			})
 	);
 

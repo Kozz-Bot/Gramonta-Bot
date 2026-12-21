@@ -1,4 +1,5 @@
 import { Bold, Line } from 'kozz-module-maker';
+import { periodicMediaCatalog } from '../../Services/PeriodicStatus/mediaCatalog';
 import type {
 	GroupSettings,
 	PeriodicGroup,
@@ -75,7 +76,7 @@ export const GroupCard = ({
 		<Line>!autostatus buscar nome · grupos · selecionados</Line>
 	</>
 );
-export const Agenda = () => (
+export const Agenda = ({ customMedia = false }: { customMedia?: boolean }) => (
 	<>
 		<Line>
 			<Bold>Agenda completa — horário de Brasília</Bold>
@@ -91,6 +92,16 @@ export const Agenda = () => (
 			Atrasos menores que 15 minutos podem ser recuperados, inclusive ao iniciar ou
 			adicionar grupos. O histórico impede repetir o mesmo item/data/grupo.
 		</Line>
+		{customMedia && (
+			<>
+				<Line>Cite a mídia e use !save periodic NOME, omitindo a extensão.</Line>
+				{periodicMediaCatalog.map(slot => (
+					<Line>
+						{slot.time} · {slot.filename}
+					</Line>
+				))}
+			</>
+		)}
 		<Line>!autostatus — menu</Line>
 	</>
 );

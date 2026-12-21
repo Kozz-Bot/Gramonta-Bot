@@ -3,6 +3,13 @@
 Leia também `../../AGENTS.md`, o mapa do servidor e a documentação do serviço
 alterado. Preserve a sessão WhatsApp e os dados privados em `.runtime/`.
 
+## Plano de IA do Kozz Connect
+
+Cada instância de cliente só oferece `!ai` quando o plano com adicional de IA
+está aprovado e vigente. Preserve essa condição no WhatsApp, no catálogo do
+Kozz Automate e na API ao instalar ou alterar comandos. A seleção do adicional
+em um pedido pendente ainda não libera o acesso.
+
 ## Avisos após push
 
 O proprietário autorizou enviar novidades aos grupos configurados em

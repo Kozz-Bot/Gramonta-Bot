@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import type { MessageObj } from 'kozz-module-maker/dist/Message';
 import type { ConversationMessage } from '../../Handlers/AI/talk/conversationContext';
-import { chatContext, sourceChatId } from '../ChatCommands/execute';
+import { chatContext, sourceChat, sourceChatId } from '../ChatCommands/execute';
 import { AiToolInputError } from '../OwnerAI/contracts';
 import {
 	canChangeMemory,
@@ -60,11 +60,10 @@ export const registerMemoryEvidence = (
 	messages.forEach(m => visit(m));
 	evidence.set(r, known);
 };
-const scope = (r: MessageObj): MemoryScope => ({
-	namespace: 'default',
-	boundary: r.message.boundaryName,
-	chatId: sourceChatId(r),
-});
+const scope = (r: MessageObj): MemoryScope => {
+	const { namespace, boundaryName, chatId } = sourceChat(r);
+	return { namespace, boundary: boundaryName, chatId };
+};
 const string = (value: unknown, max = 800) => {
 	if (typeof value !== 'string' || value.length > max)
 		throw new AiToolInputError('Argumento de memória inválido.');

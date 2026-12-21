@@ -1,7 +1,13 @@
 import { createModule, createMethod } from 'kozz-module-maker';
 import fs from 'fs/promises';
+import path from 'node:path';
+import { wordleWinSticker } from 'src/Services/Automate/command-media-catalog';
 
 const messageInfo = createMethod('default', async requester => {
+	if (process.env.KOZZ_TENANT_ID && !requester.message.fromHostAccount)
+		return requester.reply(
+			'Apenas a conta conectada pode consultar este diagnóstico.'
+		);
 	const {
 		boundaryName,
 		contact,
@@ -13,8 +19,6 @@ const messageInfo = createMethod('default', async requester => {
 		to,
 		media,
 	} = requester.message.quotedMessage || requester.message;
-
-	console.log(requester.message.quotedMessage ?? requester.message);
 
 	const response = [
 		`Contact Info: \`\`\`${JSON.stringify(contact, undefined, '  ')}\`\`\``,
@@ -32,14 +36,12 @@ const messageInfo = createMethod('default', async requester => {
 
 	requester.reply(response);
 
-	const recebaGnoseSticker = await fs.readFile(
-		'./media/saved/receba-gnose.webp',
-		'base64url'
-	);
+	const recebaGnoseSticker = await fs.readFile(wordleWinSticker).catch(() => null);
+	if (!recebaGnoseSticker) return;
 
 	requester.reply.withSticker({
-		data: recebaGnoseSticker,
-		fileName: 'receba-gnose.webp',
+		data: recebaGnoseSticker.toString('base64'),
+		fileName: path.basename(wordleWinSticker),
 		mimeType: 'image/webp',
 		sizeInBytes: recebaGnoseSticker.length,
 		stickerTags: [],

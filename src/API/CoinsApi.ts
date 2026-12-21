@@ -29,7 +29,7 @@ export type WithID<T extends keyof CoinsEntitiesModel> = {
 } & CoinsEntitiesModel[T];
 
 const instance = axios.create({
-	baseURL: 'http://localhost:8000/coins/',
+	baseURL: process.env.COINS_API_BASE_URL || 'http://localhost:8000/coins/',
 	headers: {
 		Authorization: `${process.env.COINS_TOKEN}`,
 	},

@@ -4,22 +4,18 @@ export type Platform = 'twitter' | 'instagram' | 'facebook' | 'tiktok';
 export class SocialVideoError extends Error {}
 export const platforms = {
 	twitter: {
-		command: 'tw',
 		label: 'Twitter/X',
 		example: 'https://x.com/usuario/status/123',
 	},
 	instagram: {
-		command: 'ig',
 		label: 'Instagram',
 		example: 'https://www.instagram.com/reel/Codigo/',
 	},
 	facebook: {
-		command: 'fb',
 		label: 'Facebook',
 		example: 'https://www.facebook.com/reel/123',
 	},
 	tiktok: {
-		command: 'tt',
 		label: 'TikTok',
 		example: 'https://vt.tiktok.com/Codigo/',
 	},
@@ -119,7 +115,7 @@ export const normalizeSocialUrl = (input: string, platform: Platform): string =>
 	} catch {
 		const config = platforms[platform];
 		throw new SocialVideoError(
-			`Envie um link válido de vídeo do ${config.label}: /${config.command} ${config.example}`
+			`Envie um link válido de vídeo do ${config.label}: !video ${config.example}`
 		);
 	}
 };

@@ -1,6 +1,12 @@
 import { createMethod, createModule } from 'kozz-module-maker';
 import { getGameFromRequester, guessWord } from 'src/misc/Wordle';
 import fs from 'fs/promises';
+import path from 'node:path';
+import {
+	legacyWordleLoss,
+	wordleLossSticker,
+	wordleWinSticker,
+} from 'src/Services/Automate/command-media-catalog';
 import {
 	EmptyQuery,
 	GameOver,
@@ -48,20 +54,20 @@ const guess = createMethod('fallback', async requester => {
 		const tries = game.guesses.length;
 
 		if (game.win) {
-			const recebaGnoseSticker = await fs.readFile(
-				'./media/saved/receba-gnose.webp',
-				'base64url'
-			);
+			const recebaGnoseSticker = await fs
+				.readFile(wordleWinSticker)
+				.catch(() => null);
 
-			requester.reply.withSticker({
-				data: recebaGnoseSticker,
-				fileName: 'receba-gnose.webp',
-				mimeType: 'image/webp',
-				sizeInBytes: recebaGnoseSticker.length,
-				stickerTags: [],
-				transportType: 'b64',
-				duration: null,
-			});
+			if (recebaGnoseSticker)
+				requester.reply.withSticker({
+					data: recebaGnoseSticker.toString('base64'),
+					fileName: path.basename(wordleWinSticker),
+					mimeType: 'image/webp',
+					sizeInBytes: recebaGnoseSticker.length,
+					stickerTags: [],
+					transportType: 'b64',
+					duration: null,
+				});
 
 			return requester.reply(
 				Win({
@@ -79,20 +85,20 @@ const guess = createMethod('fallback', async requester => {
 
 			if (tries === 6) {
 				requester.reply(`A palavra era ${game.word}`);
-				const entrgueGnose = await fs.readFile(
-					'./media/saved/entregue_a_gnose.jpeg',
-					'base64url'
-				);
+				const loss = await fs.readFile(wordleLossSticker).catch(() => null);
+				const sticker =
+					loss ?? (await fs.readFile(legacyWordleLoss).catch(() => null));
 
-				requester.reply.withSticker({
-					data: entrgueGnose,
-					fileName: 'entregue_a_gnose.webp',
-					mimeType: 'image/webp',
-					sizeInBytes: entrgueGnose.length,
-					stickerTags: [],
-					transportType: 'b64',
-					duration: null,
-				});
+				if (sticker)
+					requester.reply.withSticker({
+						data: sticker.toString('base64'),
+						fileName: path.basename(loss ? wordleLossSticker : legacyWordleLoss),
+						mimeType: loss ? 'image/webp' : 'image/jpeg',
+						sizeInBytes: sticker.length,
+						stickerTags: [],
+						transportType: 'b64',
+						duration: null,
+					});
 			}
 		}
 	} catch (e) {

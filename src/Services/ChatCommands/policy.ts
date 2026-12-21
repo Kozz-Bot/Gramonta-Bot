@@ -9,7 +9,6 @@ const local = new Set([
 	'getstatus',
 	'debug',
 	'ping',
-	'yt',
 	'video',
 	'audio',
 	'ofenda',
@@ -36,17 +35,20 @@ const local = new Set([
 	'group',
 	'botoes',
 	'toaudio',
-	'tw',
-	'ig',
-	'fb',
-	'tt',
 	'role',
 	'lembrete',
 	'mute',
 ]);
-export const chatMethodAllowed = (module: string, method: string, owner = false) => {
+export const chatMethodAllowed = (
+	module: string,
+	method: string,
+	owner = false,
+	tenant = false
+) => {
+	if (module === 'antitodos') return owner && ['default', 'help'].includes(method);
 	if (module === 'updates')
 		return (
+			!tenant &&
 			owner &&
 			['default', 'listar', 'buscar', 'adicionar', 'remover', 'help'].includes(
 				method
@@ -65,8 +67,13 @@ export const assertChatMethod = (
 	module: string,
 	method: string,
 	input: string,
-	owner = false
+	owner = false,
+	tenant = false
 ) => {
+	if (module === 'updates' && tenant)
+		throw new AiToolInputError(
+			'Os avisos de atualização são gerenciados pela infraestrutura.'
+		);
 	if (module === 'updates' && !owner)
 		throw new AiToolInputError(
 			'Apenas o dono do bot pode controlar os grupos de novidades.'
@@ -75,7 +82,7 @@ export const assertChatMethod = (
 		throw new AiToolInputError(
 			'O WhatsApp não identificou o solicitante deste pedido como dono do bot. Apenas a conta dona pode administrar banimentos.'
 		);
-	if (!chatMethodAllowed(module, method, owner))
+	if (!chatMethodAllowed(module, method, owner, tenant))
 		throw new AiToolInputError(
 			'Esse comando pode afetar outros chats e não está disponível por este atalho.'
 		);

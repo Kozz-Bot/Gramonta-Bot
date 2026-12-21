@@ -32,7 +32,7 @@ const normalized = (text: string) =>
 		.normalize('NFD')
 		.replace(/[\u0300-\u036f]/g, '');
 
-export const startAutoTramontaHandler = () => {
+export const startAutoTramontaHandler = (boundary = 'kozz-zapo') => {
 	const store = createAutoStore();
 	let settings;
 	try {
@@ -55,7 +55,7 @@ export const startAutoTramontaHandler = () => {
 				eventName = `reply_resource/${payload.request.id}`;
 		};
 		runtime.socket.onAnyOutgoing(capture);
-		const request = runtime.ask.boundary('kozz-zapo', resource, data);
+		const request = runtime.ask.boundary(boundary, resource, data);
 		runtime.socket.offAnyOutgoing(capture);
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
@@ -144,7 +144,7 @@ export const startAutoTramontaHandler = () => {
 		send: (chatId, text, quoteMessageId) => {
 			if (!runtime.socket.connected || !waReady)
 				throw new Error('WhatsApp indisponível');
-			sendAutoText(runtime.socket, chatId, text, quoteMessageId);
+			sendAutoText(runtime.socket, chatId, text, quoteMessageId, boundary);
 		},
 	});
 	const menu = (r: MessageObj) =>
@@ -164,7 +164,7 @@ export const startAutoTramontaHandler = () => {
 		);
 	const control =
 		(fn: (r: MessageObj) => unknown | Promise<unknown>) => async (r: MessageObj) => {
-			if (!isSelfControl(r.message, engine.config.ownerIds)) return;
+			if (!isSelfControl(r.message, engine.config.ownerIds, boundary)) return;
 			try {
 				return await fn(r);
 			} catch (error) {
@@ -234,7 +234,8 @@ export const startAutoTramontaHandler = () => {
 		return showGroup(r, 0);
 	};
 	const onMessage = ({ message: m }: { message: MessageReceivedByGateway }) => {
-		if (m.boundaryName !== 'kozz-zapo' || !m.chatId?.endsWith('@g.us')) return;
+		if (m.boundaryName !== boundary || !m.chatId?.endsWith('@g.us') || !m.contact)
+			return;
 		const ids = engine.config.ownerIds;
 		const own = isOwnerMessage(m, ids);
 		if (!own && isUserMutted(m.contact, m.chatId)) return;
@@ -259,9 +260,9 @@ export const startAutoTramontaHandler = () => {
 		name: 'autotramonta',
 		address: `${process.env.GATEWAY_URL}`,
 		customSocketPath: process.env.SOCKET_PATH,
-		proxy: { source: 'kozz-zapo/*', onMessage },
+		proxy: { source: `${boundary}/*`, onMessage },
 		commands: {
-			boundariesToHandle: ['kozz-zapo'],
+			boundariesToHandle: [boundary],
 			methods: {
 				...createMethod('default', control(menu)),
 				...createMethod('status', control(menu)),

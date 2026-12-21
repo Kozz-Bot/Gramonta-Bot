@@ -2,7 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import mime from 'mime-types';
 import type { StatusProvider } from './types';
-import { firstSeconds } from './video';
+import { firstSeconds, probePeriodicVideo } from './video';
 
 export const periodicMediaDirectory = path.resolve(
 	__dirname,
@@ -74,7 +74,11 @@ export const createMediaProvider =
 	(
 		filename: string,
 		duration: number | null,
-		options: { directory?: string; trimToSeconds?: number } = {}
+		options: {
+			directory?: string;
+			trimToSeconds?: number;
+			probeDuration?: boolean;
+		} = {}
 	): StatusProvider =>
 	async () => {
 		if (path.basename(filename) !== filename)
@@ -87,10 +91,22 @@ export const createMediaProvider =
 		if (!info.isFile() || !info.size || info.size > 64 * 1024 * 1024)
 			throw new Error('Mídia de status vazia ou maior que 64 MB');
 		const trim = options.trimToSeconds;
-		if (trim !== undefined && (!mimeType.startsWith('video/') || duration === null))
+		const measure = options.probeDuration && mimeType === 'video/mp4';
+		const actualDuration = measure
+			? (await probePeriodicVideo(source)).duration
+			: duration;
+		if (
+			trim !== undefined &&
+			(!mimeType.startsWith('video/') || actualDuration === null)
+		)
 			throw new Error('Recorte disponível somente para vídeo');
 		const bytes =
 			trim !== undefined ? await firstSeconds(source, trim) : await readFile(source);
+		if (measure) {
+			const current = await stat(source);
+			if (current.ino !== info.ino || current.ctimeMs !== info.ctimeMs)
+				throw new Error('O vídeo foi alterado durante a preparação do Status');
+		}
 		return {
 			body: '',
 			media: {
@@ -99,7 +115,8 @@ export const createMediaProvider =
 				mimeType,
 				transportType: 'b64',
 				sizeInBytes: bytes.length,
-				duration: trim !== undefined ? Math.min(duration!, trim) : duration,
+				duration:
+					trim !== undefined ? Math.min(actualDuration!, trim) : actualDuration,
 				stickerTags: [],
 			},
 		};

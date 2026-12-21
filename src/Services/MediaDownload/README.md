@@ -5,6 +5,8 @@ Ambos aceitam o texto completo de compartilhamento e links em mensagens citadas.
 Sem argumento, recuperam a citação somente no chat/boundary de origem.
 Um argumento explícito tem prioridade e nunca usa outra URL da citação se for
 inválido. Maiúsculas, IDs e assinaturas vêm do texto original do comando.
+Grafias com acento, como `!vídeo` e `!áudio`, também preservam o link original
+(correção de 2026-11-09 no helper compartilhado de leitura de comandos).
 
 Texto sem link busca o primeiro resultado no YouTube: `!audio Beethoven Moonlight
 Sonata`. Ajuda: `!video help` e `!audio help`; também disponíveis no `!help` e no
@@ -12,10 +14,9 @@ catálogo da IA. A IA executa os handlers reais somente no chat de origem,
 com os middlewares e a identidade de quem pediu; recebe resultado estruturado
 `submitted` após emissão da mídia, ou falha real. Isso não confirma entrega.
 
-`!tw`, `!ig`, `!fb`, `!tt`, `!yt video` e `!yt song` continuam funcionando durante
-a transição. Respondem que serão removidos e orientam a usar `!video`/`!audio`.
-Não há data de remoção definida. Os atalhos de redes sociais preservam a
-validação da plataforma correspondente, mas executam o mesmo downloader.
+Somente `!audio` e `!video` estão registrados para downloads. Os atalhos
+`!yt`, `!tw`, `!ig`, `!fb` e `!tt` foram removidos, incluindo subcomandos e
+avisos de migração. A regra vale para o Gramonta e os workers do Connect.
 
 ## Provedores
 
@@ -41,8 +42,8 @@ túnel interno vinculados a loopback; YouTube desativado. Operação em
 
 ## Limites e transporte
 
-Dois pedidos simultâneos, um por pessoa/boundary, compartilhados por comandos
-novos e antigos. Conteúdo público, até 600 segundos. Origem limitada a 32 MiB;
+Dois pedidos simultâneos, um por pessoa/boundary, compartilhados pelos comandos
+que baixam mídias. Conteúdo público, até 20 minutos (1200 segundos). Origem limitada a 32 MiB;
 saída de vídeo até 32 MiB e de áudio até 16 MiB. yt-dlp tem 120 segundos por
 tentativa, Cobalt 30 segundos para extração e 120 para mídia; inspeção 15 segundos
 e conversão local 120 segundos. Tempos não representam prazo total único.
@@ -92,8 +93,7 @@ node --test test/media-download.test.cjs test/twitter.test.cjs test/social-video
 pm2 restart kozz-bot
 ```
 
-Aguarde o registro escalonado dos handlers e confira `video`, `audio`, `yt`,
-`tw`, `ig`, `fb`, `tt` no gateway. Confirme PM2 online e WhatsApp com
+Confira o registro de `video` e `audio` e a ausência dos cinco atalhos no gateway. Confirme PM2 online e WhatsApp com
 `connected=true`, `registered=true`, `hasQr=false`.
 
 Ativação confirmada em 2026-11-08: `kozz-bot` reiniciado, `cobalt-api` online,

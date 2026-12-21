@@ -28,3 +28,6 @@ conversation
 !/media/saved/periodic/
 /src/Proxies/Mute/muted.json
 /src/Handlers/Group/disabledGroups.json
+
+# Estado de execução dos handlers; não versionar nem copiar para CI.
+/src/Handlers/**/*.json

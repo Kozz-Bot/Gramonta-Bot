@@ -118,6 +118,47 @@ test('reminders persist, isolate chats, let only the creator/host change people/
 	assert.throws(() => createReminderStore(dir));
 	assert.equal(fs.readFileSync(path.join(dir, 'reminders.json'), 'utf8'), '{}');
 });
+test('group creation limits survive restart and cancellation, share the quota across people, and allow exactly 30 minutes', t => {
+	const { store, dir, make } = setup(t);
+	const start = Date.parse('2030-01-02T12:00:00-03:00');
+	const args = minutes => ({
+		created: start + minutes * 60000,
+		due: start + (minutes + 10) * 60000,
+	});
+	const first = make(args(0));
+	store.change(first.boundary, first.chatId, first.id, owner, false, {
+		cancel: true,
+	});
+	const reopened = createReminderStore(dir);
+	const create = minutes =>
+		reopened.create({ ...first, ...args(minutes), owner: ana });
+	assert.throws(() => create(29), /30 minutos/);
+	const second = create(30);
+	second.status = 'complete';
+	reopened.put(second);
+	create(60);
+	assert.throws(() => create(90), /3 lembretes hoje/);
+	assert.equal(
+		createReminderStore(dir).list(first.boundary, first.chatId).length,
+		1
+	);
+	assert.doesNotThrow(() => make({ ...args(1), chatId: '456@g.us' }));
+	assert.doesNotThrow(() => make({ ...args(1), chatId: owner.id, private: false }));
+	assert.doesNotThrow(() => make({ ...args(1), chatId: owner.id, private: false }));
+});
+test('daily creation quota resets at Brasilia midnight while the interval crosses midnight', t => {
+	const { make } = setup(t);
+	const create = timestamp => {
+		const created = Date.parse(timestamp);
+		return make({ created, due: created + 60000 });
+	};
+	create('2030-01-02T22:30:00-03:00');
+	create('2030-01-02T23:00:00-03:00');
+	create('2030-01-02T23:40:00-03:00');
+	assert.throws(() => create('2030-01-02T23:59:59-03:00'), /3 lembretes hoje/);
+	assert.throws(() => create('2030-01-03T00:00:00-03:00'), /30 minutos/);
+	assert.doesNotThrow(() => create('2030-01-03T00:10:00-03:00'));
+});
 test('runner sends origin plus each private message, records partial failures separately and never repeats them', async t => {
 	const { store, make } = setup(t),
 		r = make(),
@@ -169,7 +210,7 @@ test('runner defers offline/disabled reminders, rechecks cancellation after awai
 	allowed = true;
 	await tick(r.due + 10000);
 	assert.equal(calls, 1);
-	const r2 = make({ private: false });
+	const r2 = make({ private: false, chatId: '456@g.us' });
 	const cancelled = createReminderRunner({
 		store,
 		ready: async () => {
@@ -180,7 +221,7 @@ test('runner defers offline/disabled reminders, rechecks cancellation after awai
 		send: async () => assert.fail('Cancelled while waiting'),
 	});
 	await cancelled(r2.due);
-	const r3 = make({ private: false });
+	const r3 = make({ private: false, chatId: '789@g.us' });
 	let release;
 	const gate = new Promise(resolve => {
 		release = resolve;
@@ -317,6 +358,12 @@ test('handler parses real command text and mentions, supports list changes/priva
 			[ana.id, joao.id]
 		);
 		assert.equal(r.private, true);
+		await run('criar', '!lembrete criar 10m outro lembrete', {
+			from: ana.id,
+			fromHostAccount: true,
+		});
+		assert.match(replies.at(-1), /intervalo mínimo entre cadastros é de 30 minutos/);
+		assert.equal(store.list('kozz-zapo', '123@g.us').length, 1);
 		assert.ok(requests.every(row => row[0] === 'kozz-zapo'));
 		await run('privado', `!lembrete privado ${r.id} off`);
 		assert.equal(store.get(r.boundary, r.chatId, r.id).private, false);

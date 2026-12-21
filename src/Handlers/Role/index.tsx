@@ -49,7 +49,7 @@ const ask = async (
 	}
 };
 
-export const startRoleHandler = () => {
+export const startRoleHandler = (boundary = 'kozz-zapo') => {
 	let store: ReturnType<typeof createRoleStore>;
 	try {
 		store = createRoleStore();
@@ -247,7 +247,7 @@ export const startRoleHandler = () => {
 		address: `${process.env.GATEWAY_URL}`,
 		customSocketPath: process.env.SOCKET_PATH,
 		commands: {
-			boundariesToHandle: ['kozz-zapo'],
+			boundariesToHandle: [boundary],
 			aliases: [
 				{ name: 'evento', target: {} },
 				{ name: 'rolê', target: {} },

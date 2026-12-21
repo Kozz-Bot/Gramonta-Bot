@@ -116,10 +116,10 @@ const validPerson = (p: Person) =>
 const validChat = (value: unknown): value is string =>
 	isPersonId(value) ||
 	(typeof value === 'string' && /^\d+(?:-\d+)?@g\.us$/.test(value));
-const validReminder = (r: Reminder) =>
+const validReminder = (r: Reminder, boundary: string) =>
 	r &&
 	/^[a-f0-9]{16}$/.test(r.id) &&
-	r.boundary === 'kozz-zapo' &&
+	r.boundary === boundary &&
 	validChat(r.chatId) &&
 	typeof r.chatName === 'string' &&
 	r.chatName.length <= 120 &&
@@ -157,8 +157,17 @@ const validReminder = (r: Reminder) =>
 			['pending', 'sending', 'submitted', 'failed', 'uncertain'].includes(d.state)
 	);
 
+const creationDay = new Intl.DateTimeFormat('en-CA', {
+	timeZone: 'America/Sao_Paulo',
+	year: 'numeric',
+	month: '2-digit',
+	day: '2-digit',
+});
+const creationInterval = 30 * 60000;
+
 export const createReminderStore = (
-	directory = path.resolve('.runtime/lembretes')
+	directory = path.resolve('.runtime/lembretes'),
+	boundary = 'kozz-zapo'
 ) => {
 	const file = path.join(directory, 'reminders.json');
 	let reminders: Reminder[] = [];
@@ -180,7 +189,9 @@ export const createReminderStore = (
 		if (
 			data.version !== 1 ||
 			!Array.isArray(data.reminders) ||
-			!data.reminders.every(validReminder)
+			!data.reminders.every((reminder: Reminder) =>
+				validReminder(reminder, boundary)
+			)
 		)
 			throw new Error('Invalid reminders store');
 		reminders = data.reminders;
@@ -265,6 +276,25 @@ export const createReminderStore = (
 					.sort((a, b) => a.due - b.due)
 			),
 		create: (args: Omit<Reminder, 'id' | 'status' | 'deliveries'>) => {
+			if (args.chatId.endsWith('@g.us')) {
+				const groupReminders = reminders.filter(
+					r => r.boundary === args.boundary && r.chatId === args.chatId
+				);
+				const day = creationDay.format(args.created);
+				if (
+					groupReminders.filter(r => creationDay.format(r.created) === day).length >=
+					3
+				)
+					throw new ReminderError(
+						'Este grupo já criou 3 lembretes hoje. Tente novamente amanhã (horário de Brasília). Cancelamentos não liberam a cota.'
+					);
+				const lastCreated = Math.max(...groupReminders.map(r => r.created));
+				const remaining = lastCreated + creationInterval - args.created;
+				if (remaining > 0)
+					throw new ReminderError(
+						`Aguarde mais ${Math.ceil(remaining / 60000)} minuto(s) para criar outro lembrete neste grupo. O intervalo mínimo entre cadastros é de 30 minutos.`
+					);
+			}
 			if (
 				list(args.boundary, args.chatId).length >= 50 ||
 				reminders.filter(r => ['scheduled', 'dispatching'].includes(r.status))
@@ -280,7 +310,8 @@ export const createReminderStore = (
 				deliveries: [],
 			};
 			plan(r);
-			if (!validReminder(r)) throw new ReminderError('Dados do lembrete inválidos.');
+			if (!validReminder(r, boundary))
+				throw new ReminderError('Dados do lembrete inválidos.');
 			put(r);
 			return structuredClone(r);
 		},
@@ -308,7 +339,7 @@ export const createReminderStore = (
 				Object.assign(r, patch);
 				plan(r);
 			}
-			if (!validReminder(r))
+			if (!validReminder(r, boundary))
 				throw new ReminderError(
 					'Lista de pessoas inválida. Marque de 1 a 20 participantes.'
 				);

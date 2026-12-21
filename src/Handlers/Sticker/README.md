@@ -5,6 +5,14 @@ com o áudio original. `!s --sem-som` cria a figurinha WebP animada silenciosa.
 O corte começa no início do vídeo e conserva até dez segundos. Se a origem não
 tiver faixa de áudio, a figurinha permanece silenciosa. GIFs/fotos não ganham som.
 WhatsApp precisa ter suporte a figurinhas com áudio para reproduzir o anexo.
+O bot prioriza quadros mais limpos. Em vídeos com muito movimento ou detalhe,
+ajusta a fluidez ou suaviza detalhes finos para caber no limite. Conserva o
+estéreo quando presente. Para aplicar a melhora a uma figurinha antiga, gere
+uma nova com `!s` no vídeo original.
+
+Se uma figurinha antiga der erro ao tocar o áudio, responda `!s` ao vídeo
+original para gerar uma nova. A conversão corrigida aceita o início original
+do vídeo e refaz a marcação de tempo do áudio.
 
 Responder a uma figurinha com `!s` preserva seu áudio quando disponível;
 `!s --sem-som` o remove. `!s toimg` continua convertendo em imagem/vídeo comum

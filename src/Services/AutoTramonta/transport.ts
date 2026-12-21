@@ -8,15 +8,11 @@ export const sendAutoText = (
 	},
 	chatId: string,
 	text: string,
-	quoteMessageId?: string
+	quoteMessageId?: string,
+	boundary = 'kozz-zapo'
 ) => {
 	if (!socket.connected) throw new Error('Gateway indisponível');
-	const payload = createSendMessagePayload(
-		'autotramonta',
-		chatId,
-		'kozz-zapo',
-		text
-	);
+	const payload = createSendMessagePayload('autotramonta', chatId, boundary, text);
 	payload.quoteId = quoteMessageId;
 	// ZAPO's reply path preserves quoteId; plain sends intentionally don't quote.
 	socket.emit(quoteMessageId ? 'reply_with_text' : 'send_message', payload);

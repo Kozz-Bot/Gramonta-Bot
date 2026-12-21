@@ -78,36 +78,41 @@ test('original command arguments preserve signed URLs, subcommands, whitespace a
 	);
 });
 
-test('legacy YouTube handlers preserve IDs, signatures and search case through the unified service', async () => {
+test('accented commands preserve original links through parsing and the actual download handlers', async () => {
 	const { downloadHarness } = require('./helpers/download-harness.cjs');
-	const calls = [],
-		sends = [],
-		replies = [];
-	const methods = downloadHarness(async (query, mode) => {
-		calls.push([mode, query]);
-		return {
-			data: Buffer.from('media'),
-			duration: 2,
-			mimeType: mode === 'audio' ? 'audio/ogg; codecs=opus' : 'video/mp4',
-		};
-	}).youtube();
-	const reply = value => replies.push(value);
-	reply.withMedia = media => sends.push(media);
-	const link = 'https://www.youtube.com/watch?v=dQw4w9WgXc&si=TokenAbC';
-	for (const [method, mode] of [
-		['video', 'video'],
-		['song', 'audio'],
+	const calls = [];
+	const harness = downloadHarness(async (query, mode) => {
+		calls.push([query, mode]);
+		return { data: Buffer.from('media'), duration: 2, mimeType: 'video/mp4' };
+	});
+	const link = 'https://vt.tiktok.com/ZSpAmH2UQ/?Token=XyZ&sig=A%2Fb--C';
+	for (const [spelling, mode] of [
+		['!vídeo', 'video'],
+		['/VÍDEO', 'video'],
+		['!vi\u0301deo', 'video'],
+		['!áudio', 'audio'],
+		['/ÁUDIO', 'audio'],
 	]) {
-		await methods[method]({ ...request(`!yt ${method} ${link}`), reply });
-		assert.deepEqual(calls.at(-1), [mode, link]);
+		for (const prefix of ['', 'tt ']) {
+			const r = request(`${spelling} ${prefix}${link}`);
+			const sent = [];
+			r.message.from = 'user';
+			r.message.boundaryId = 'origin';
+			r.reply = () => {};
+			r.reply.withMedia = media => sent.push(media);
+			await harness.generic(mode).fallback(r);
+			assert.deepEqual(calls.at(-1), [link, mode]);
+			assert.equal(sent.length, 1);
+		}
 	}
-	await methods.video({ ...request('!yt video Música Árvore'), reply });
-	assert.deepEqual(calls.at(-1), ['video', 'Música Árvore']);
-	await methods.song({ ...request('!yt song'), reply });
-	assert.equal(calls.length, 3);
-	assert.equal(sends.length, 3);
-	assert.equal(sends[1].asVoiceNote, true);
-	assert.equal(replies.filter(v => String(v).includes('será removido')).length, 4);
+	assert.equal(
+		originalCommandQuery(request(`!YT VÍDEO ${link}`), 'yt', 'video'),
+		link
+	);
+	assert.equal(
+		originalCommandQuery(request('!áudio Música Árvore'), 'audio'),
+		'Música Árvore'
+	);
 });
 
 test('sticker from-link preserves path case and signed query parameters in the actual media payload', async () => {

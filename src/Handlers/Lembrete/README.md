@@ -45,6 +45,15 @@ avisos privados ou cancelar, enquanto os envios ainda não começaram. O primeir
 envio bloqueia mudanças para preservar a lista e o texto efetivamente enviados.
 Há no máximo cinquenta lembretes ativos por chat e mil no módulo.
 
+Desde 2026-11-09, cada grupo pode **criar até 3 lembretes por dia**, com
+**30 minutos entre cadastros**, contando todos os participantes em conjunto.
+O dia vira à meia-noite de Brasília (`America/Sao_Paulo`); o intervalo de
+30 minutos continua valendo na virada. Conta a data de criação, independentemente
+do horário agendado para envio. Cancelados e concluídos também contam, e
+reiniciar o bot não zera os limites. A validação usa a agenda persistida e vale
+também para IA, painel e MCP, sem exceção para o dono. Chats privados continuam
+com os limites de capacidade anteriores. Lembretes existentes são preservados.
+
 ## Persistência e disparo
 
 `.runtime/lembretes/reminders.json`, versão 1, diretório 700/arquivo 600,

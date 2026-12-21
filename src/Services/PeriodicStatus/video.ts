@@ -6,6 +6,50 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
+export async function probePeriodicVideo(source: string) {
+	const { stdout } = await run(
+		'ffprobe',
+		[
+			'-v',
+			'error',
+			'-f',
+			'mov',
+			'-enable_drefs',
+			'0',
+			'-protocol_whitelist',
+			'file,pipe',
+			'-show_entries',
+			'format=duration:stream=codec_type,codec_name:stream_disposition=attached_pic',
+			'-of',
+			'json',
+			source,
+		],
+		{ timeout: 10_000, maxBuffer: 64 * 1024 }
+	);
+	const info = JSON.parse(stdout) as {
+		format?: { duration?: string };
+		streams?: {
+			codec_type: string;
+			codec_name: string;
+			disposition?: { attached_pic?: number };
+		}[];
+	};
+	const duration = Number(info.format?.duration);
+	const video =
+		info.streams?.filter(
+			stream => stream.codec_type === 'video' && !stream.disposition?.attached_pic
+		) ?? [];
+	const audio = info.streams?.filter(stream => stream.codec_type === 'audio') ?? [];
+	if (!video.length || !Number.isFinite(duration) || duration <= 0)
+		throw new Error('MP4 sem faixa de vídeo válida');
+	return {
+		duration,
+		compatible:
+			video[0].codec_name === 'h264' &&
+			audio.every(stream => stream.codec_name === 'aac'),
+	};
+}
+
 /** Creates a separate MP4 with the beginning of the video; never changes source. */
 export const firstSeconds = async (
 	source: string,

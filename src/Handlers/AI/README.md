@@ -1,5 +1,15 @@
 # Contexto de conversa do !ai
 
+## Modelo de texto
+
+O `!ai` usa o modelo configurado em `LLM_MODEL` no ambiente do Gramonta.
+Desde 2026-12-15, o valor em produção é `gpt-6-luna`, identificador aceito
+pelo endpoint `/responses` do Fuel IX. A resposta de validação informou
+`gpt-6-luna-uswest`. Novos workers de clientes com IA recebem a configuração
+do bot principal. Workers ativos precisam ser reiniciados com o novo valor.
+
+## Contexto inicial e citações
+
 O contexto inicial e `get_chat_context` enviam registros JSON por mensagem:
 `id`, `date`, `author.id`, `author.name`, `body` e `replyTo` quando houver citação.
 `replyTo` contém a mensagem respondida, o autor, data/texto conhecidos e sua
@@ -86,3 +96,30 @@ Validação de 2026-11-08: build e TypeScript aprovados, 16 testes passaram.
 Uma geração real com pedido genérico de barco, após uma chamada a `/responses`,
 retornou PNG válido (1408 × 768); fluxo completo em 12,8s, sem envio ao grupo.
 Reiniciado somente `kozz-bot`; sessão WhatsApp preservada.
+
+## Criação e edição de vídeo no WhatsApp
+
+- `!ai faça um vídeo vertical de 15 segundos com ilustrações de uma viagem por Recife e narração`
+- Envie um clipe, foto ou áudio e responda à mensagem com
+  `!ai use este arquivo para montar um vídeo quadrado com o título Minha viagem`.
+  Também pode indicar outros arquivos que estejam nesta conversa.
+- Com dois clipes na conversa, peça
+  `!ai coloque o primeiro clipe em cima e o segundo embaixo e tire as faixas pretas do primeiro`.
+  Para uma montagem nova, o bot gera o código depois de receber o pedido.
+  Se a edição indicar um anexo inválido, o bot apresenta à IA os IDs de mídia
+  disponíveis no chat para corrigir a seleção antes de iniciar a renderização.
+  Cenas consecutivas em tela dividida podem reaproveitar o mesmo clipe no
+  mesmo painel e alterar apenas o ponto de início.
+- Se o serviço de voz falhar, o projeto preserva os clipes importados.
+  Quando o pedido permitir, o bot conclui com as falas em legendas e com o
+  áudio original configurado. A alternativa usa o mesmo código do projeto.
+- Responda ao MP4 com `!ai troque o título por Férias em Recife e mantenha o resto`.
+  Se você tiver vários projetos, pode informar o código da legenda.
+- `!ai me mande o último vídeo` solicita a entrega
+  da última versão pronta. Se estiver na fila, o bot informa o andamento.
+
+O vídeo volta no mesmo chat. Cada revisão aceita abre mais três horas de
+validade para os arquivos e a edição local. Só o solicitante pode revisar
+ou reenviar o projeto no chat original. O recurso está no `!ai` do
+Gramonta, com até 45 segundos por vídeo e MP4 em três formatos. O gerador
+usa Motion Canvas, Remotion e FFmpeg em um processo PM2 próprio.

@@ -7,6 +7,11 @@ import { isPanelRequester, isAgentRequester } from '../OwnerAI/control';
 import { contactId, isPersonId, parseReminder } from '../../Handlers/Lembrete/store';
 import { parseEvent } from '../../Handlers/Role/events';
 import { normalizeBanId } from '../Bans/store';
+import { tenantAiAllowed } from '../TenantActivation/entitlements';
+import {
+	tenantBoundaryName,
+	tenantNamespace,
+} from '../TenantActivation/tenant-catalogue';
 import { assertChatMethod, chatMethodAllowed } from './policy';
 import { ChatScope, inChatScope } from './scope';
 import {
@@ -38,7 +43,7 @@ const read = async (
 	socket?.onAnyOutgoing(capture);
 	const request = handler
 		? r.ask.handler(handler, name, data)
-		: r.ask.boundary(r.message.boundaryName, name, data);
+		: r.ask.boundary(r.message.boundaryId, name, data);
 	socket?.offAnyOutgoing(capture);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
@@ -65,21 +70,29 @@ const read = async (
 		if (event) socket?.removeAllListeners(event);
 	}
 };
-export const sourceChatId = (r: MessageObj) => {
-	const id = r.message.chatId || r.message.to;
+export const sourceChat = (r: MessageObj) => {
+	const { boundaryId, boundaryName, id } = r.message;
+	const chatId = r.message.chatId || r.message.to;
+	const tenantId = process.env.KOZZ_TENANT_ID;
+	const namespace = tenantId ? tenantNamespace(tenantId) : 'default';
+	const messageNamespace = r.message.namespace || (tenantId ? undefined : 'default');
 	if (
 		isPanelRequester(r) ||
 		isAgentRequester(r) ||
-		r.message.boundaryName !== 'kozz-zapo' ||
-		(r.message.namespace && r.message.namespace !== 'default') ||
-		!r.message.id ||
-		(!isPersonId(id) && !/^\d+(?:-\d+)?@g\.us$/.test(id))
+		boundaryName !== (tenantId ? tenantBoundaryName(tenantId) : 'kozz-zapo') ||
+		messageNamespace !== namespace ||
+		!boundaryId ||
+		!id ||
+		(!isPersonId(chatId) && !/^\d+(?:-\d+)?@g\.us$/.test(chatId))
 	)
 		throw new AiToolInputError(
-			'Esse atalho só pode ser usado no chat original do WhatsApp do Gramonta.'
+			'Esse atalho só pode ser usado no chat original do WhatsApp desta instância.'
 		);
-	return id;
+	if (!tenantAiAllowed())
+		throw new AiToolInputError('O comando de IA requer um adicional de IA vigente.');
+	return { chatId, boundaryId, boundaryName, namespace };
 };
+export const sourceChatId = (r: MessageObj) => sourceChat(r).chatId;
 export const chatContext = (r: MessageObj) => {
 	const chatId = sourceChatId(r);
 	if (!contexts.has(r))
@@ -189,7 +202,9 @@ export const executeChatTool = async (
 	name: string,
 	args: Record<string, unknown>
 ): Promise<ToolExecutionResult> => {
-	sourceChatId(r);
+	const origin = sourceChat(r);
+	const owner = r.message.fromHostAccount === true;
+	const tenant = origin.namespace !== 'default';
 	if (!args || typeof args !== 'object' || Array.isArray(args))
 		throw new AiToolInputError('Argumentos inválidos.');
 	if (name === 'chat_list_commands') {
@@ -199,11 +214,7 @@ export const executeChatTool = async (
 			.map(m => ({
 				...m,
 				methods: m.methods.filter(method =>
-					chatMethodAllowed(
-						m.name,
-						method.method,
-						r.message.fromHostAccount === true
-					)
+					chatMethodAllowed(m.name, method.method, owner, tenant)
 				),
 			}))
 			.filter(m => m.methods.length && (!filter || m.name === filter));
@@ -316,7 +327,7 @@ export const executeChatTool = async (
 		}
 		recipientValues = args.recipientIds;
 	} else throw new AiToolInputError('Ferramenta indisponível neste chat.');
-	assertChatMethod(module, method, input, r.message.fromHostAccount === true);
+	assertChatMethod(module, method, input, owner, tenant);
 	const contractMethod = method,
 		contractInput = input;
 	const methods = moduleCatalog().find(m => m.name === module)?.methods;
@@ -339,7 +350,7 @@ export const executeChatTool = async (
 		throw new AiToolInputError(
 			'Comando fora do catálogo. Consulte chat_list_commands.'
 		);
-	assertChatMethod(module, entry.method, input, r.message.fromHostAccount === true);
+	assertChatMethod(module, entry.method, input, owner, tenant);
 	if (
 		!namedArgs ||
 		Array.isArray(namedArgs) ||
@@ -400,12 +411,13 @@ export const executeChatTool = async (
 		immediateArg: input || null,
 		namedArgs: namedArgs as Command['namedArgs'],
 		query,
-		boundaryId: r.message.boundaryId,
-		boundaryName: r.message.boundaryName,
-		namespace: 'default',
+		boundaryId: origin.boundaryId,
+		boundaryName: origin.boundaryName,
+		namespace: origin.namespace,
 		taggedContacts: selected,
 		message: {
 			...r.message,
+			namespace: origin.namespace,
 			chatId: ctx.chatId,
 			to: ctx.chatId,
 			body: `!${module} ${query}`,
@@ -453,11 +465,10 @@ export const executeChatTool = async (
 	}
 	const perform = async () => {
 		const scope: ChatScope = {
-			updateGroupsControl:
-				module === 'updates' && r.message.fromHostAccount === true,
-			chatId: ctx.chatId,
-			boundaryId: r.message.boundaryId,
-			boundaryName: r.message.boundaryName,
+			updateGroupsControl: module === 'updates' && owner && !tenant,
+			chatId: origin.chatId,
+			boundaryId: origin.boundaryId,
+			boundaryName: origin.boundaryName,
 			personIds: new Set(ctx.personIds),
 			messageIds: new Set(ctx.messages),
 			replies: [],

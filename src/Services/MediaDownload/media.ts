@@ -31,7 +31,9 @@ export const prepareMedia = async (data: Buffer, mode: DownloadMode) => {
 		const info = JSON.parse(stdout);
 		const duration = Number(info.format?.duration);
 		if (!Number.isFinite(duration) || duration <= 0 || duration > MAX_SECONDS)
-			throw new DownloadError('O arquivo precisa ter duração de até 10 minutos.');
+			throw new DownloadError(
+				`O arquivo precisa ter duração de até ${MAX_SECONDS / 60} minutos.`
+			);
 		const streams: { codec_type: string; codec_name: string }[] = info.streams || [];
 		if (!streams.some(s => s.codec_type === mode))
 			throw new DownloadError(

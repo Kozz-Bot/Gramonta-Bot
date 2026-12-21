@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, createHash, randomUUID } from 'node:crypto';
 import { validatePermissions, type Permissions } from './policy';
-import type { Delegation } from '../OwnerPanel/sessionStore';
+import type { Delegation } from '../OwnerPanel/auth';
 
 export const hash = (v: string) => createHash('sha256').update(v).digest('hex');
 export const secret = () => randomBytes(32).toString('hex');

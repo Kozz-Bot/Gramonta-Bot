@@ -1,3 +1,4 @@
+process.env.WPP_OWNER_PHONE = '+12025550197';
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -21,7 +22,8 @@ const oauthModule = require('../dist/Services/OwnerMCP/oauth');
 const { createOAuth, approveAgentFromDevice } = oauthModule;
 const { validatePermissions } = require('../dist/Services/OwnerMCP/policy');
 const { createOwnerPanelApp } = require('../dist/Services/OwnerPanel/server');
-const { panelAuth } = require('../dist/Services/OwnerPanel/auth');
+const { createAccountStore } = require('../dist/Services/TenantActivation/accounts');
+const { configureOwnerAccount, writeOwnerBoundaryKey } = require('./fixtures/owner-account.cjs');
 const { approvalQueue } = require('../dist/Services/OwnerAI/control');
 const runtime = require('../dist/Services/OwnerMCP/runtime');
 const modules = require('../dist/Services/OwnerAI/modules');
@@ -48,7 +50,11 @@ const phone = () => ({
 	},
 	rawCommand: {},
 	reply: () => {},
-	ask: { boundary: async () => ({ response: { authorized: true } }) },
+	ask: {
+		boundary: async () => ({
+			response: { authorized: true, ownerPhoneVerified: true },
+		}),
+	},
 });
 const newAgent = (client, now, policy = permissions) => ({
 	id: secret(),
@@ -310,17 +316,28 @@ test('MCP HTTP: OAuth device consent, per-chat tools, human approvals, isolation
 					coverage: 'local',
 				},
 			};
-		return { response: { authorized: true, revoked: true } };
+		return {
+			response: { authorized: true, ownerPhoneVerified: true, revoked: true },
+		};
 	};
 	oauthModule.restoreAgentRequester = () => p;
-	const challenge = panelAuth.challenge(ORIGIN);
-	panelAuth.approve(challenge.code, p, {
-		token: secret(),
-		expiresAt: Date.now() + 86400000,
-	});
-	const login = panelAuth.claim(challenge.token, ORIGIN),
-		panelCookie = '__Secure-gramonta_wpp=' + login.token;
-	const app = createOwnerPanelApp(),
+	const accounts = createAccountStore();
+	const account = await accounts.create('owner@example.invalid', 'synthetic owner password');
+	const accountCookie = '__Secure-kozz_account=' + accounts.session(account).token;
+	accounts.close();
+	configureOwnerAccount(accountCookie);
+	writeOwnerBoundaryKey();
+	const panelCookie = accountCookie;
+	const app = createOwnerPanelApp(undefined, message => ({
+		...p, message,
+		ask: {
+			boundary: async (id, operation, args) => {
+				if (operation === 'owner_ai_create_account_session')
+					return { response: { authorized: true, token: secret(), expiresAt: Date.now() + 300000 } };
+				return p.ask.boundary(id, operation, args);
+			},
+		},
+	})),
 		server = app.listen(0, '127.0.0.1');
 	await new Promise(resolve => server.once('listening', resolve));
 	t.after(async () => {
@@ -365,6 +382,8 @@ test('MCP HTTP: OAuth device consent, per-chat tools, human approvals, isolation
 			req.on('error', reject);
 			req.end(body === undefined ? undefined : JSON.stringify(body));
 		});
+	const { csrf: panelCsrf } = await (await http('/api/auth', undefined, { cookie: panelCookie })).json();
+	assert.ok(panelCsrf);
 	let r = await http('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
 	assert.equal(r.status, 401);
 	assert.match(r.headers.get('www-authenticate'), /oauth-protected-resource/);
@@ -549,7 +568,7 @@ test('MCP HTTP: OAuth device consent, per-chat tools, human approvals, isolation
 		).status,
 		401
 	);
-	const panel = { cookie: panelCookie, csrf: login.session.csrf };
+	const panel = { cookie: panelCookie, csrf: panelCsrf };
 	const listing = await http('/api/agents', undefined, panel).then(r => r.json());
 	assert.equal(listing.pending.length, 1);
 	assert.ok(!JSON.stringify(listing).includes(tokens.access_token));
@@ -860,7 +879,7 @@ test('autonomous methods include future catalogue entries, uncertain operations 
 			if (failSend) throw new Error('uncertain network result');
 			return { response: { submitted: true } };
 		}
-		return { response: { authorized: true } };
+		return { response: { authorized: true, ownerPhoneVerified: true } };
 	};
 	oauthModule.restoreAgentRequester = () => p;
 	let catalog = [{ name: 'ping', methods: [{ method: 'default', args: {} }] }];
@@ -904,7 +923,18 @@ test('autonomous methods include future catalogue entries, uncertain operations 
 	const again = await runtime.runAgentTool(a, 'owner_send_message', args);
 	assert.equal(again.status, 'failed_or_unknown');
 	assert.equal(sends, 1);
-	const childScript = `const oauth=require(${JSON.stringify(path.resolve(__dirname, '../dist/Services/OwnerMCP/oauth'))});const {agentStore}=require(${JSON.stringify(path.resolve(__dirname, '../dist/Services/OwnerMCP/store'))});oauth.restoreAgentRequester=()=>({message:{fromHostAccount:true,boundaryName:'kozz-zapo'},ask:{boundary:async()=>({response:{authorized:true}})}});require(${JSON.stringify(path.resolve(__dirname, '../dist/Services/OwnerMCP/runtime'))}).runAgentTool(agentStore.agent(process.argv[1]),'owner_send_message',JSON.parse(process.argv[2])).then(r=>{if(r.status!=='failed_or_unknown')process.exit(2);}).catch(()=>process.exit(3));`;
+	const childScript = `
+		const oauth = require(${JSON.stringify(path.resolve(__dirname, '../dist/Services/OwnerMCP/oauth'))});
+		const { agentStore } = require(${JSON.stringify(path.resolve(__dirname, '../dist/Services/OwnerMCP/store'))});
+		const { runAgentTool } = require(${JSON.stringify(path.resolve(__dirname, '../dist/Services/OwnerMCP/runtime'))});
+		oauth.restoreAgentRequester = () => ({
+			message: { fromHostAccount: true, boundaryName: 'kozz-zapo' },
+			ask: { boundary: async () => ({ response: { authorized: true, ownerPhoneVerified: true } }) },
+		});
+		runAgentTool(agentStore.agent(process.argv[1]), 'owner_send_message', JSON.parse(process.argv[2]))
+			.then(result => { if (result.status !== 'failed_or_unknown') process.exit(2); })
+			.catch(() => process.exit(3));
+	`;
 	const child = require('node:child_process').spawnSync(
 		process.execPath,
 		['-e', childScript, a.id, JSON.stringify(args)],
@@ -999,4 +1029,145 @@ test('module permissions are checked again at execution and agents cannot impers
 			chatId: '22@lid',
 		})
 	);
+});
+
+test('MCP media preserves bytes, approval, scope, chat confinement and autonomous idempotency', async t => {
+	const client = agentStore.register('Media agent', ['https://client.example/cb']);
+	const agent = newAgent(client, Date.now());
+	agentStore.add(agent);
+	const original = oauthModule.restoreAgentRequester;
+	const sends = [];
+	const p = phone();
+	p.ask.boundary = async (_id, op, args) => {
+		if (op === 'owner_ai_search')
+			return { response: { matches: [{ id: args.query, name: 'Target' }] } };
+		if (op === 'owner_ai_send_media') {
+			sends.push(args);
+			return {
+				response: {
+					submitted: true,
+					messageId: 'media-' + sends.length,
+					deliveryConfirmed: false,
+				},
+			};
+		}
+		return { response: { authorized: true, ownerPhoneVerified: true } };
+	};
+	oauthModule.restoreAgentRequester = () => p;
+	t.after(() => {
+		oauthModule.restoreAgentRequester = original;
+	});
+	const payload = {
+		chatId: '22@lid',
+		mediaBase64: Buffer.from('file bytes').toString('base64'),
+		mimeType: 'application/pdf',
+		fileName: 'file.pdf',
+		caption: 'Legenda',
+	};
+	assert.ok(runtime.agentTools(agent).some(t => t.name === 'owner_send_media'));
+	const readOnly = {
+		...agent,
+		permissions: { ...permissions, scopes: ['whatsapp.read'] },
+	};
+	assert.ok(!runtime.agentTools(readOnly).some(t => t.name === 'owner_send_media'));
+	await assert.rejects(
+		runtime.runAgentTool(agent, 'owner_send_media', { ...payload, chatId: '99@lid' })
+	);
+	for (const invalid of [
+		{ mediaBase64: 'https://example.com/x' },
+		{ mediaBase64: '/tmp/file' },
+		{ mediaBase64: 'data:application/pdf;base64,YQ==' },
+		{ mediaBase64: 'YR==' },
+		{ mediaBase64: '' },
+		{ fileName: '../secret' },
+		{ mimeType: 'text/html\nheader' },
+		{ asVoiceNote: true },
+		{ caption: 'x'.repeat(4001) },
+		{ mediaBase64: Buffer.alloc(8 * 1024 * 1024 + 1).toString('base64') },
+	])
+		await assert.rejects(
+			runtime.runAgentTool(agent, 'owner_send_media', { ...payload, ...invalid })
+		);
+	assert.equal(sends.length, 0);
+	const pending = await runtime.runAgentTool(agent, 'owner_send_media', payload);
+	assert.equal(pending.status, 'pending_approval');
+	const preview = runtime.listAgentActions().find(a => a.id === pending.actionId);
+	assert.equal(preview.media.mediaBase64, payload.mediaBase64);
+	assert.match(preview.preview, /file.pdf/);
+	assert.ok(!preview.preview.includes(payload.mediaBase64));
+	assert.equal(sends.length, 0);
+	const accepted = await runtime.decideAgentAction(pending.actionId, true);
+	assert.equal(accepted.status, 'completed');
+	assert.equal(sends[0].mediaBase64, payload.mediaBase64);
+	assert.equal(sends[0].caption, payload.caption);
+	await assert.rejects(runtime.decideAgentAction(pending.actionId, true));
+	const denied = await runtime.runAgentTool(agent, 'owner_send_media', {
+		...payload,
+		caption: 'Reject',
+	});
+	await runtime.decideAgentAction(denied.actionId, false);
+	assert.equal(sends.length, 1);
+	const auto = {
+		...newAgent(client, Date.now()),
+		approvalMode: 'automatic',
+		policyVersion: 1,
+	};
+	agentStore.add(auto);
+	for (const [i, mimeType] of [
+		'image/png',
+		'video/mp4',
+		'audio/mpeg',
+		'application/pdf',
+	].entries()) {
+		const args = {
+			...payload,
+			mimeType,
+			asVoiceNote: mimeType.startsWith('audio/'),
+			idempotencyKey: 'media-intent-' + i,
+		};
+		const first = await runtime.runAgentTool(auto, 'owner_send_media', args);
+		assert.equal(first.status, 'completed');
+		assert.equal(first.result.deliveryConfirmed, false);
+		assert.deepEqual(
+			await runtime.runAgentTool(auto, 'owner_send_media', args),
+			first
+		);
+		assert.equal(
+			(
+				await runtime.runAgentTool(auto, 'owner_send_media', {
+					...args,
+					caption: 'changed',
+				})
+			).status,
+			'idempotency_conflict'
+		);
+	}
+	assert.equal(sends.length, 5);
+	const stored = JSON.stringify(
+		agentStore.operationByKey(
+			auto.id,
+			crypto.createHash('sha256').update('media-intent-0').digest('hex')
+		)
+	);
+	assert.ok(!stored.includes(payload.mediaBase64));
+	assert.ok(!stored.includes(payload.caption));
+	const uncertain = { ...payload, idempotencyKey: 'media-uncertain' };
+	p.ask.boundary = async (_id, op, args) => {
+		if (op === 'owner_ai_search')
+			return { response: { matches: [{ id: args.query, name: 'Target' }] } };
+		if (op === 'owner_ai_send_media') {
+			sends.push(args);
+			throw Error('network uncertain');
+		}
+		return { response: { authorized: true, ownerPhoneVerified: true } };
+	};
+	assert.equal(
+		(await runtime.runAgentTool(auto, 'owner_send_media', uncertain)).status,
+		'failed_or_unknown'
+	);
+	assert.equal(
+		(await runtime.runAgentTool(auto, 'owner_send_media', uncertain)).status,
+		'failed_or_unknown'
+	);
+	assert.equal(sends.length, 6);
 });

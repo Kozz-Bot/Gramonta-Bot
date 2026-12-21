@@ -37,10 +37,12 @@ const getCnpj = createMethod(
 	)
 );
 
-export const startCNPJInstance = () =>
+export const startCNPJInstance = (boundary?: string) =>
 	createModule({
 		commands: {
-			boundariesToHandle: ['Gramonta-Wa', 'postman-test', 'postman-test-2'],
+			boundariesToHandle: boundary
+				? [boundary]
+				: ['Gramonta-Wa', 'postman-test', 'postman-test-2'],
 			methods: {
 				...getCnpj,
 			},

@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { downloadProxy, fetchPublicMedia } from './network';
-import { DownloadError, DownloadMode, MAX_BYTES } from './urls';
+import { DownloadError, DownloadMode, MAX_BYTES, MAX_SECONDS } from './urls';
 
 const run = promisify(execFile);
 export const downloadWithYtDlp = async (
@@ -36,7 +36,7 @@ export const downloadWithYtDlp = async (
 				'--max-filesize',
 				String(MAX_BYTES),
 				'--match-filters',
-				'!is_live & duration <=? 600 & availability !=? private & availability !=? needs_auth & availability !=? subscriber_only & availability !=? premium_only',
+				`!is_live & duration <=? ${MAX_SECONDS} & availability !=? private & availability !=? needs_auth & availability !=? subscriber_only & availability !=? premium_only`,
 				'-S',
 				'vcodec:h264,res:720',
 				'-f',

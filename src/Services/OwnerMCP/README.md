@@ -10,7 +10,8 @@ Host, origem, issuer e audience. Sem essa configuração o MCP recusa conexões.
 
 1. No cliente de IA com suporte a MCP remoto e OAuth, adicione o endpoint acima.
 2. O cliente registra seu callback e abre a página de autorização do Gramonta.
-   Se necessário, entre em `/wpp/` em outra aba, com o login existente pelo WhatsApp.
+   Se necessário, entre em `/wpp/conta/atividade/?aba=agentes` em outra aba com o e-mail e a
+   senha da conta proprietária do Kozz Connect.
 3. Confira o nome **informado pelo cliente**, seu callback e as permissões.
    Selecione chats, ferramentas e duração de 1, 7 ou 30 dias. Não há seleção
    automática de todos os chats. O backend também aceita prazos inteiros de 1 a 30 dias.
@@ -36,7 +37,7 @@ pelo solicitante. Não oferecemos credenciais manuais nem client credentials nes
 | Escopo                 | Ferramentas                                          |
 | ---------------------- | ---------------------------------------------------- |
 | `whatsapp.read`        | `owner_find_chats`, `owner_chat_history`             |
-| `whatsapp.send`        | `owner_send_message`                                 |
+| `whatsapp.send`        | `owner_send_message`, `owner_send_media`             |
 | `whatsapp.commands`    | `owner_list_commands`, `owner_execute_command`       |
 | `whatsapp.groups`      | `owner_set_group_subject`, `owner_set_group_picture` |
 | `whatsapp.automations` | `owner_periodic_posts`, `owner_set_periodic_posts`   |
@@ -79,7 +80,7 @@ podem alterar estado global ou outros destinos, esses dois escopos exigem consen
 explícito para **todos os chats** (`chats: ["*"]`); não são oferecidos como operações
 restritas a um único chat. Argumentos, middlewares e restrições dos módulos continuam valendo.
 
-As nove ferramentas privadas do `!ai` são adaptadas do mesmo executor. O MCP não
+As ferramentas privadas do `!ai` são adaptadas do mesmo executor; o envio de mídia tem uma ferramenta própria do MCP. O MCP não
 chama o modelo Fuel IX para decidir o fluxo: essa decisão é do agente externo.
 A foto do grupo aceita `source=attached` com `imageBase64` puro (até 8 MB), ou
 `source=generate` com `prompt` usando a geração já existente. A imagem é normalizada
@@ -87,10 +88,46 @@ e, no modo com aprovação, a prévia humana mostra os mesmos bytes que serão a
 arquivos fornecidos pelo cliente não são aceitos como anexos. Comandos que dependem
 de mídias/citações do WhatsApp continuam sujeitos às limitações do executor existente.
 
+## Enviar mídia
+
+`owner_send_media` envia imagens, vídeos, áudios e documentos para um chat
+concedido em `whatsapp.send`. O cliente deve atualizar `tools/list` para descobrir
+a ferramenta nova; conexões que já possuem esse escopo podem utilizá-la.
+
+```json
+{
+  "chatId": "<ID_DO_CHAT_AUTORIZADO>",
+  "mediaBase64": "<BASE64_PURO_DO_ARQUIVO>",
+  "mimeType": "application/pdf",
+  "fileName": "documento.pdf",
+  "caption": "Segue o documento",
+  "idempotencyKey": "arquivo-intencao-001"
+}
+```
+
+Obrigatórios: `chatId`, `mediaBase64`, `mimeType` e `fileName`. O anexo deve ser
+base64 puro, sem URL, caminho local ou prefixo `data:`, até **8 MiB** decodificados.
+Use MIME sem parâmetros (`image/jpeg`, `video/mp4`, `audio/mpeg`, `application/pdf`)
+e nome de arquivo sem diretório. `caption` é opcional, até 4000 caracteres.
+`asVoiceNote: true` é opcional e exclusivo para áudio: usa a conversão existente
+em OGG/Opus. Imagens WebP seguem a conversão existente da ZAPO para mídia comum.
+Formatos precisam ser compatíveis com o transporte/conversores do WhatsApp.
+
+No modo manual, o painel mostra destino, nome, MIME, tamanho, legenda e hash do
+arquivo, permite baixar os bytes exatos e oferece visualização de imagens comuns,
+áudio e vídeo. Nenhum envio ocorre antes da aprovação. No modo autônomo,
+`idempotencyKey` é obrigatório e vale a mesma proteção persistente contra reenvios
+das mensagens de texto. Anexos não são gravados no registro de idempotência nem
+na auditoria. As prévias mantêm o arquivo temporariamente em memória.
+A ZAPO revalida autorização, escopo, política e destino antes do envio; o recurso
+`owner_ai_send_media` tem prazo de 120 segundos. O retorno informa submissão e ID,
+com `deliveryConfirmed: false`; não comprova entrega/leitura. Testes usam transporte
+simulado, sem envio real para contatos.
+
 ## Aprovar e revogar
 
 Por padrão, as alterações geram `status=pending_approval`, `actionId`, prévia, prazo
-e `approvalUrl`. Abra `/wpp/` → **Agentes externos** → **Atualizar solicitações**.
+e `approvalUrl`. Abra `/wpp/conta/atividade/?aba=agentes` → **Atualizar solicitações**.
 Confira os efeitos e clique em Aceitar ou Recusar. Apenas a sessão humana do
 painel, com CSRF e nova validação na ZAPO, pode decidir. Não existe ferramenta MCP
 de aprovação. Prévias ficam isoladas por agente e não podem ser consumidas pelo
@@ -114,7 +151,7 @@ bloqueadas; uma operação já submetida ao WhatsApp não pode ser desfeita pelo
 
 ## Autonomia e todos os métodos no painel
 
-Em `/wpp/` → **Agentes externos** → **Configurar autorização**, selecione:
+Em `/wpp/conta/atividade/?aba=agentes` → **Configurar autorização**, selecione:
 
 - **Aprovação das ações:** manter aprovação humana ou permitir execução autônoma.
 - **Autorizar todos os métodos:** opção independente, disponível quando o agente
@@ -257,3 +294,14 @@ sem registro e com QR, preservada. As solicitações OAuth em andamento foram
 descartadas pelo reinício e precisam ser iniciadas novamente no cliente; sessões
 humanas e concessões já persistidas foram preservadas. Não houve envio real ou
 ativação de autonomia de um agente real por simulação.
+
+Validação e ativação da mídia em 2026-11-15: builds da aplicação e ZAPO e
+TypeScript da aplicação passaram. Foram aprovados 109 testes da boundary e 37
+testes do MCP/IA/painel e regressões relacionadas; testes de mídia cobrem bytes,
+limites, aprovação/recusa, isolamento por chat/escopo, idempotência e resultado
+incerto. A interface foi validada com JSDOM, incluindo download e escape dos
+nomes de arquivos. Reiniciados `kozz-bot`, `kozz-zapo` e `machine-ai-zapo`,
+confirmados online. O recurso novo recusou uma chamada sem prova de autorização
+e o endpoint público continuou retornando 401 sem credencial. Gramonta permaneceu
+conectado, registrado e sem QR; maquinário permaneceu aguardando QR, como antes.
+Nenhum arquivo de teste foi enviado a contatos; bancos e credenciais preservados.

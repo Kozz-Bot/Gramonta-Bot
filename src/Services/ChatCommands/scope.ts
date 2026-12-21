@@ -26,7 +26,23 @@ const storage = new AsyncLocalStorage<ChatScope>();
 export const currentChatScope = () => storage.getStore();
 export const inChatScope = <T>(scope: ChatScope, fn: () => T) =>
 	storage.run(scope, fn);
+const automation = new AsyncLocalStorage<{ boundaryId: string; boundaryName: string }>();
+export const inAutomationScope = <T>(
+	scope: { boundaryId: string; boundaryName: string }, fn: () => T
+) => automation.run(scope, fn);
 const guarded = new WeakSet<object>();
+
+function automationAllows(scope: { boundaryId: string; boundaryName: string }, event: string, data: any) {
+	const sameBoundary = (value: unknown) => value === scope.boundaryId || value === scope.boundaryName;
+	if (event === 'ask_resource') {
+		if (data?.responder?.type === 'Boundary') return sameBoundary(data.responder.id);
+		if (data?.responder?.type === 'Handler') return data.request?.resource === 'help';
+		return data?.responder?.type === 'Gateway' && data.request?.resource === 'all_modules';
+	}
+	if (event === 'request_proxy' || event === 'revoke_proxy') return sameBoundary(data?.source?.boundary);
+	// Handlers may use delayed replies. Keep the boundary check attached to their async context.
+	return sameBoundary(data?.boundaryId || data?.boundaryName);
+}
 const fail = (scope: ChatScope, reason: string): never => {
 	scope.violation = reason;
 	throw new AiToolInputError(reason);
@@ -208,6 +224,11 @@ export const guardModuleSocket = (socket: any) => {
 	guarded.add(socket);
 	const emit = socket.emit;
 	socket.emit = function (event: string, payload: unknown, ...args: unknown[]) {
+		const integration = automation.getStore();
+		if (integration && !automationAllows(integration, event, payload)) {
+			if (event === 'ask_resource') throw new AiToolInputError('Recurso fora desta instância.');
+			return false;
+		}
 		const scope = currentChatScope();
 		if (scope) {
 			try {

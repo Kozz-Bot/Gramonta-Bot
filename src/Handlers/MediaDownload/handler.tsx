@@ -2,32 +2,20 @@ import { createMethod, createModule } from 'kozz-module-maker';
 import type { MessageObj } from 'kozz-module-maker/dist/Message';
 import { downloadMedia } from '../../Services/MediaDownload/download';
 import { downloadQuery } from '../../Services/MediaDownload/request';
-import { videoUrlFromRequest } from '../../Services/SocialVideo/request';
-import { Platform, SocialVideoError } from '../../Services/SocialVideo/urls';
 import { DownloadError, DownloadMode } from '../../Services/MediaDownload/urls';
 import {
 	AiToolInputError,
 	registerAiContract,
 	reportCommandOutcome,
 } from '../../Services/OwnerAI/contracts';
-import { ErrorMessage, Help, Migration, Processing } from './messages';
+import { ErrorMessage, Help, Processing } from './messages';
 
 const active = new Set<string>();
-export const executeDownload = async (
-	requester: MessageObj,
-	mode: DownloadMode,
-	command: string,
-	method?: string,
-	legacy = false,
-	platform?: Platform
-) => {
+const executeDownload = async (requester: MessageObj, mode: DownloadMode) => {
 	const key = `${requester.message.boundaryId}:${requester.message.from}`;
 	let claimed = false;
 	try {
-		if (legacy) requester.reply(<Migration />);
-		const query = platform
-			? await videoUrlFromRequest(requester, platform)
-			: await downloadQuery(requester, command, method);
+		const query = await downloadQuery(requester, mode);
 		if (!query) {
 			reportCommandOutcome(requester.rawCommand, {
 				success: false,
@@ -65,7 +53,7 @@ export const executeDownload = async (
 		return result;
 	} catch (error) {
 		const message =
-			error instanceof DownloadError || error instanceof SocialVideoError
+			error instanceof DownloadError
 				? error.message
 				: 'Não consegui baixar esse conteúdo. Confira se o link é público e tente novamente mais tarde.';
 		reportCommandOutcome(requester.rawCommand, { success: false, error: message });
@@ -77,7 +65,7 @@ export const executeDownload = async (
 
 export const createDownloadHandler = (mode: DownloadMode) => {
 	registerAiContract(mode, {
-		description: `Baixa ${mode === 'audio' ? 'áudio' : 'vídeo'} de link público ou de busca no YouTube, somente neste chat. Substitui os antigos yt/tw/ig/fb/tt.`,
+		description: `Baixa ${mode === 'audio' ? 'áudio' : 'vídeo'} de link público ou de busca no YouTube, somente neste chat.`,
 		methods: {
 			default: {
 				syntax: `!${mode} LINK_OU_BUSCA`,
@@ -95,7 +83,7 @@ export const createDownloadHandler = (mode: DownloadMode) => {
 				throw new AiToolInputError('Link ou busca muito longa.');
 		},
 	});
-	const execute = (r: MessageObj) => executeDownload(r, mode, mode);
+	const execute = (r: MessageObj) => executeDownload(r, mode);
 	return createModule({
 		name: mode,
 		address: `${process.env.GATEWAY_URL}`,

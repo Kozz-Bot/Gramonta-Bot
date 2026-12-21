@@ -101,7 +101,7 @@ const change = (add: boolean) =>
 		);
 	});
 
-export const startUpdatesHandler = () => {
+export const startUpdatesHandler = (boundary = 'kozz-zapo') => {
 	registerAiContract('updates', {
 		description:
 			'Exclusivo do dono: consulta e controla a lista global de grupos que recebem novidades após nossos pushes. Não envia mensagens aos grupos ao configurar.',
@@ -144,7 +144,7 @@ export const startUpdatesHandler = () => {
 		address: `${process.env.GATEWAY_URL}`,
 		customSocketPath: process.env.SOCKET_PATH,
 		commands: {
-			boundariesToHandle: ['kozz-zapo'],
+			boundariesToHandle: [boundary],
 			methods: {
 				...createMethod('default', list),
 				...createMethod('listar', list),

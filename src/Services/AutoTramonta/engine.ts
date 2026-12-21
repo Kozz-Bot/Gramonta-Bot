@@ -30,12 +30,21 @@ export const defaults = (): Settings => ({
 });
 export const normalizeId = (id: string) => id.replace(/:\d+(?=@)/, '');
 export const isSelfControl = (
-	message: { fromHostAccount: boolean; chatId: string; boundaryName: string },
-	ids: string[]
+	message: {
+		fromHostAccount: boolean;
+		chatId: string;
+		boundaryName: string;
+		from?: string;
+	},
+	ids: string[],
+	boundary = 'kozz-zapo'
 ) =>
-	message.boundaryName === 'kozz-zapo' &&
+	message.boundaryName === boundary &&
 	message.fromHostAccount &&
-	ids.includes(normalizeId(message.chatId));
+	(ids.includes(normalizeId(message.chatId)) ||
+		(boundary !== 'kozz-zapo' &&
+			message.from &&
+			normalizeId(message.from) === normalizeId(message.chatId)));
 
 export function validateSettings(value: unknown): asserts value is Settings {
 	const s = value as Settings;

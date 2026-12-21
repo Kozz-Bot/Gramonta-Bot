@@ -1,14 +1,18 @@
 import type { DailyStatusSlot, StatusDestination, StatusProvider } from './types';
 import { createMediaProvider, periodicMediaCatalog } from './mediaCatalog';
 
-export const statusProviders = new Map<string, StatusProvider>(
-	periodicMediaCatalog.map(media => [
-		media.statusId,
-		createMediaProvider(media.filename, media.duration, {
-			trimToSeconds: 'trimToSeconds' in media ? media.trimToSeconds : undefined,
-		}),
-	])
-);
+export const createStatusProviders = (directory?: string) =>
+	new Map<string, StatusProvider>(
+		periodicMediaCatalog.map(media => [
+			media.statusId,
+			createMediaProvider(media.filename, media.duration, {
+				directory,
+				probeDuration: Boolean(directory),
+				trimToSeconds: 'trimToSeconds' in media ? media.trimToSeconds : undefined,
+			}),
+		])
+	);
+export const statusProviders = createStatusProviders();
 
 export const createMediaSchedule = (
 	destinations: readonly StatusDestination[]

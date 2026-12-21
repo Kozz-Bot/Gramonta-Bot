@@ -18,7 +18,7 @@ const button = (id: string, label: string, command: string): ReplyButton => ({
 	command: `!autostatus${command ? ` ${command}` : ''}`,
 });
 
-export const startAutoStatusHandler = () => {
+export const startAutoStatusHandler = (boundary = 'kozz-zapo') => {
 	let ownerIds: string[];
 	try {
 		ownerIds = createAutoStore().load().ownerIds;
@@ -39,7 +39,7 @@ export const startAutoStatusHandler = () => {
 				eventName = `reply_resource/${payload.request.id}`;
 		};
 		runtime.socket.onAnyOutgoing(capture);
-		const request = runtime.ask.boundary('kozz-zapo', resource, data);
+		const request = runtime.ask.boundary(boundary, resource, data);
 		runtime.socket.offAnyOutgoing(capture);
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
@@ -75,7 +75,7 @@ export const startAutoStatusHandler = () => {
 	};
 	const control =
 		(fn: (r: MessageObj) => unknown | Promise<unknown>) => async (r: MessageObj) => {
-			if (!isSelfControl(r.message, ownerIds)) return;
+			if (!isSelfControl(r.message, ownerIds, boundary)) return;
 			try {
 				return await fn(r);
 			} catch {
@@ -169,7 +169,7 @@ export const startAutoStatusHandler = () => {
 		address: `${process.env.GATEWAY_URL}`,
 		customSocketPath: process.env.SOCKET_PATH,
 		commands: {
-			boundariesToHandle: ['kozz-zapo'],
+			boundariesToHandle: [boundary],
 			methods: {
 				...createMethod('default', control(menu)),
 				...createMethod('status', control(menu)),
@@ -221,7 +221,7 @@ export const startAutoStatusHandler = () => {
 				...createMethod('remover', select(false)),
 				...createMethod(
 					'agenda',
-					control(r => r.reply(<Agenda />))
+					control(r => r.reply(<Agenda customMedia={boundary !== 'kozz-zapo'} />))
 				),
 				...createMethod(
 					'help',

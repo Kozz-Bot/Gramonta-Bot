@@ -1,3 +1,5 @@
+> Histórico dos atalhos removidos em 21/12/2026. Para uso atual, veja [Downloads unificados](../MediaDownload/README.md).
+
 # Downloads de vídeos públicos
 
 Desde 2026-11-08, prefira `!video LINK` e `!audio LINK`. Os atalhos abaixo

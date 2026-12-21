@@ -839,7 +839,8 @@ test('provider gets native assistant memory even after own replies leave the mai
 	const { generateAutoReply } = require('../dist/Services/AutoTramonta/ai');
 	const previousPost = axios.post,
 		previousLog = observability.logAiUsage,
-		previousKey = process.env.FUELIX_API_KEY;
+		previousKey = process.env.FUELIX_API_KEY,
+		previousTenant = process.env.KOZZ_TENANT_ID;
 	let payload;
 	axios.post = async (_, data) => {
 		payload = data;
@@ -860,6 +861,7 @@ test('provider gets native assistant memory even after own replies leave the mai
 	};
 	observability.logAiUsage = async () => {};
 	process.env.FUELIX_API_KEY = 'test-placeholder';
+	process.env.KOZZ_TENANT_ID = 'synthetic'; // Do not require the host writing profile.
 	try {
 		const reply = await generateAutoReply(
 			{
@@ -916,5 +918,7 @@ test('provider gets native assistant memory even after own replies leave the mai
 		observability.logAiUsage = previousLog;
 		if (previousKey === undefined) delete process.env.FUELIX_API_KEY;
 		else process.env.FUELIX_API_KEY = previousKey;
+		if (previousTenant === undefined) delete process.env.KOZZ_TENANT_ID;
+		else process.env.KOZZ_TENANT_ID = previousTenant;
 	}
 });

@@ -103,7 +103,7 @@ test('query handles quoted links, origin-only recovery, search names, and explic
 	await assert.rejects(downloadQuery(bad, 'video'), /HTTPS/);
 });
 
-test('video/audio/legacy commands share slots; failures release them and expose actual outcomes', async () => {
+test('video/audio commands share slots; failures release them and expose actual outcomes', async () => {
 	const pending = [];
 	const h = downloadHarness(
 		() => new Promise((resolve, reject) => pending.push({ resolve, reject }))
@@ -116,15 +116,14 @@ test('video/audio/legacy commands share slots; failures release them and expose 
 	await h.generic('audio').default(duplicate);
 	assert.match(duplicate.replies.join(''), /em andamento/);
 	const two = requester(
-		'!fb https://facebook.com/reel/123',
+		'!video https://facebook.com/reel/123',
 		'https://facebook.com/reel/123',
 		'b'
 	);
-	const second = h.social('facebook').default(two);
+	const second = h.generic('video').default(two);
 	await new Promise(resolve => setImmediate(resolve));
-	const busy = requester('!yt song nome', 'song nome', 'c');
-	busy.rawCommand.immediateArg = 'nome';
-	await h.youtube().song(busy);
+	const busy = requester('!audio nome', 'nome', 'c');
+	await h.generic('audio').default(busy);
 	assert.match(busy.replies.join(''), /ocupado/);
 	assert.equal(pending.length, 2);
 	pending[0].reject(new Error('secret provider URL'));
@@ -344,6 +343,43 @@ before(() => {
 	]);
 });
 after(() => fs.rmSync(directory, { recursive: true, force: true }));
+test('yt-dlp allows 20 minutes before downloading', async () => {
+	let filter;
+	const { downloadWithYtDlp } = loadService('Services/MediaDownload/providers.js', {
+		'./network': { downloadProxy: async () => ({ url: '', close() {} }) },
+		'node:child_process': {
+			execFile(_file, args, _options, callback) {
+				filter = args[args.indexOf('--match-filters') + 1];
+				callback(null, { stdout: Buffer.alloc(0) });
+			},
+		},
+	});
+	await downloadWithYtDlp('https://example.org/video', 'video');
+	assert.match(filter, /duration <=\? 1200\b/);
+});
+
+test('video accepts exactly 20 minutes and rejects one second more', async () => {
+	const clip = seconds => {
+		const file = path.join(directory, seconds + '.mp4');
+		execFileSync('ffmpeg', [
+			'-v',
+			'error',
+			'-f',
+			'lavfi',
+			'-i',
+			'color=s=32x32:r=1',
+			'-t',
+			String(seconds),
+			'-c:v',
+			'libx264',
+			file,
+		]);
+		return fs.readFileSync(file);
+	};
+	assert.equal((await prepareMedia(clip(1200), 'video')).duration, 1200);
+	await assert.rejects(prepareMedia(clip(1201), 'video'), /20 minutos/);
+});
+
 test('actual media processing validates MP4 and converts audio to playable Opus; rejects empty/corrupt/oversized files', async () => {
 	const input = fs.readFileSync(fixture);
 	const video = await prepareMedia(input, 'video');

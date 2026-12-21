@@ -3,7 +3,7 @@ import type { MessageObj } from 'kozz-module-maker/dist/Message';
 import { createMessageObject } from 'kozz-module-maker/dist/Message';
 import type { MessageReceivedByGateway } from 'kozz-types';
 import {
-	ownerAccess,
+	verifyOwnerPhone,
 	ownerBoundary,
 	auditOwnerAction,
 	approvalQueue,
@@ -245,7 +245,7 @@ export const approveAgentFromDevice = async (input: string, r: MessageObj) => {
 	try {
 		if (
 			!isSelfControl(r.message, createAutoStore().load().ownerIds) ||
-			!(await ownerAccess(r))
+			!(await verifyOwnerPhone(r))
 		)
 			return 'Autorize agentes apenas no chat consigo mesmo, pela própria conta.';
 		if (/^(sair|revogar)$/i.test(input)) {
@@ -284,7 +284,7 @@ export const approveAgentFromDevice = async (input: string, r: MessageObj) => {
 				.catch(() => {});
 			throw error;
 		}
-		return 'Agente autorizado. Volte à janela de conexão. Gerencie ou revogue o acesso em /wpp/ → Agentes externos.';
+	return 'Agente autorizado. Volte à janela de conexão. Gerencie ou revogue o acesso em Kozz Connect → Ações e atividade → Agentes externos.';
 	} catch {
 		return 'Não foi possível autorizar o agente. Confira a conexão e inicie uma nova solicitação.';
 	}

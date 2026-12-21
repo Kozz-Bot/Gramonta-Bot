@@ -1,4 +1,5 @@
 import fs from 'fs';
+import path from 'node:path';
 
 type EntityWithID = {
 	id: string;
@@ -18,98 +19,59 @@ export const useJsonDB = <DataType extends EntityWithID, EntityName extends stri
 	entityName: EntityName,
 	JsonPath: string
 ) => {
-	let DB: DB<EntityName, DataType> | null = null;
-
 	const getDB = () => {
+		let db: DB<EntityName, DataType>;
 		try {
 			const jsonAsString = fs.readFileSync(JsonPath, { encoding: 'utf-8' });
-			return JSON.parse(jsonAsString) as DB<EntityName, DataType>;
+			db = JSON.parse(jsonAsString) as DB<EntityName, DataType>;
 		} catch (error) {
 			// Local runtime collections are not versioned; a fresh checkout starts empty.
-			if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-				const empty = {} as DB<EntityName, DataType>;
-				empty[entityName] = [];
-				return empty;
-			}
-			throw error;
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+			db = {} as DB<EntityName, DataType>;
 		}
+		db[entityName] ??= [];
+		return db;
 	};
 
-	const writeDB = async (db: DB<EntityName, DataType>): Promise<void> => {
-		DB = db;
-		return fs.writeFileSync(JsonPath, JSON.stringify(db, undefined, '    '), {
+	const writeDB = (db: DB<EntityName, DataType>) => {
+		fs.mkdirSync(path.dirname(JsonPath), { recursive: true, mode: 0o700 });
+		fs.writeFileSync(JsonPath, JSON.stringify(db, undefined, '    '), {
 			encoding: 'utf-8',
+			mode: 0o600,
 		});
 	};
 
-	const getAllEntities = () => {
-		if (!DB) {
-			DB = getDB();
-		}
-		return DB[entityName];
-	};
+	const getAllEntities = () => getDB()[entityName];
 
 	const addEntity = (newEntity: DataType) => {
-		if (!DB) {
-			DB = getDB();
-		}
-
-		if (DB[entityName].find(u => u.id === newEntity.id)) {
+		const db = getDB();
+		if (db[entityName].some(u => u.id === newEntity.id)) {
 			return;
 		}
 
-		writeDB({
-			...DB,
-			[entityName]: [...DB[entityName], newEntity],
-		});
-
-		DB = getDB();
+		db[entityName].push(newEntity);
+		writeDB(db);
 	};
 
 	const removeEntity = (entityID: string) => {
-		if (!DB) {
-			DB = getDB();
-		}
-
-		writeDB({
-			...DB,
-			[entityName]: DB[entityName]?.filter(entity => entity.id !== entityID),
-		});
-
-		DB = getDB();
+		const db = getDB();
+		db[entityName] = db[entityName].filter(entity => entity.id !== entityID);
+		writeDB(db);
 	};
 
-	const getEntityById = (entityId: string): DataType | undefined => {
-		if (!DB) {
-			DB = getDB();
-		}
-
-		return DB[entityName]?.filter(entity => entity.id === entityId)[0];
-	};
+	const getEntityById = (entityId: string): DataType | undefined =>
+		getAllEntities().find(entity => entity.id === entityId);
 
 	const updateEntity = (id: string, newEntity: Partial<DataType>) => {
-		if (!DB) {
-			DB = getDB();
-		}
-
-		writeDB({
-			...DB,
-			[entityName]: DB[entityName].map(oldEntity => {
-				if (oldEntity.id === id) {
-					return {
-						...oldEntity,
-						...newEntity,
-					};
-				}
-				return oldEntity;
-			}),
-		});
-
-		DB = getDB();
+		const db = getDB();
+		db[entityName] = db[entityName].map(entity =>
+			entity.id === id ? { ...entity, ...newEntity } : entity
+		);
+		writeDB(db);
 	};
 
 	const upsertEntity = async (user: DataType) => {
-		const maybeEntity: DataType | undefined = await getEntityById(user.id);
+		const maybeEntity = getEntityById(user.id);
 		if (!maybeEntity) {
 			return addEntity(user);
 		} else {

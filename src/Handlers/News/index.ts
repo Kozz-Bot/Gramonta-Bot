@@ -69,10 +69,12 @@ const help = createMethod('help', requester => {
 	requester.reply(Help());
 });
 
-export const startNewsHandler = () => {
+export const startNewsHandler = (boundary?: string) => {
 	const instance = createModule({
 		commands: {
-			boundariesToHandle: ['Gramonta-Wa', 'postman-test', 'postman-test-2'],
+			boundariesToHandle: boundary
+				? [boundary]
+				: ['Gramonta-Wa', 'postman-test', 'postman-test-2'],
 			methods: {
 				...queryNews,
 				...getDaily,

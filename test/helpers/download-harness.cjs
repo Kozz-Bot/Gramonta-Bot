@@ -36,13 +36,6 @@ exports.downloadHarness = download => {
 		return exports;
 	};
 	return {
-		social: platform =>
-			load('Handlers/SocialVideo/handler.js').createSocialVideoHandler(
-				platform,
-				() => ''
-			).commands.methods,
-		youtube: () =>
-			load('Handlers/Youtube/index.js').startYoutubeHandler().commands.methods,
 		generic: mode =>
 			load('Handlers/MediaDownload/handler.js').createDownloadHandler(mode).commands
 				.methods,

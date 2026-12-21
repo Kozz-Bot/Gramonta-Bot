@@ -2,7 +2,12 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { MessageObj } from 'kozz-module-maker/dist/Message';
-import { panelAuth, clearPanelSessions, type PanelSession } from './auth';
+import {
+	clearPanelSessions,
+	forgetPanelSession,
+	panelWorkspace,
+	type PanelSession,
+} from './auth';
 import { runPanelAi } from './bridge';
 import {
 	approvalQueue,
@@ -23,22 +28,8 @@ import {
 	updateAgentPolicy,
 } from '../OwnerMCP/server';
 import { mcpOrigin } from '../OwnerMCP/oauth';
+import { createTenantPortal } from '../TenantActivation/web';
 
-const SESSION_COOKIE = '__Secure-gramonta_wpp';
-const PAIR_COOKIE = '__Secure-gramonta_wpp_pair';
-const cookieOptions = {
-	httpOnly: true,
-	secure: true,
-	sameSite: 'strict' as const,
-	path: '/wpp/',
-};
-const cookies = (header = '') =>
-	Object.fromEntries(
-		header
-			.split(';')
-			.map(item => item.trim().split('='))
-			.filter(parts => parts.length === 2)
-	);
 const safeOrigin = (host: string | undefined) => {
 	if (!host || !/^[a-z0-9.:[\]-]+$/i.test(host)) throw new Error('Host inválido.');
 	return new URL(`https://${host}`).origin;
@@ -56,7 +47,7 @@ const resultText = (result: unknown) => {
 export const createPanelRequester = (
 	session: PanelSession,
 	input = '',
-	active = () => panelAuth.isActive(session.id)
+	active = session.isActive
 ) => {
 	const output: string[] = [];
 	const reply = Object.assign(
@@ -69,24 +60,25 @@ export const createPanelRequester = (
 			},
 		}
 	);
+	const transport = session.requester();
 	const requester = {
-		...session.requester,
+		...transport,
 		reply,
 		react: () => {},
 		rawCommand: {
-			...session.requester.rawCommand,
+			...transport.rawCommand,
 			query: input,
 			immediateArg: input,
 		},
 		message: {
-			...session.requester.message,
+			...transport.message,
 			body: `!ai ${input}`,
 			santizedBody: `!ai ${input}`,
 			quotedMessage: undefined,
 			media: undefined,
 		},
 	} as unknown as MessageObj;
-	bindPanelOrigin(requester, session.id, session.delegation?.token, active);
+	bindPanelOrigin(requester, session.id, undefined, active, session.boundaryToken);
 	return { requester, output };
 };
 const recentAudit = () => {
@@ -116,8 +108,22 @@ const recentAudit = () => {
 			}
 		});
 };
-export const createOwnerPanelApp = () => {
+export const createOwnerPanelApp = (
+	tenantPortal = createTenantPortal(),
+	requesterFactory?: Parameters<typeof panelWorkspace>[3]
+) => {
 	const app = express();
+	const ownerAccount = (req: express.Request) => {
+		const account = tenantPortal.browserAccount(req);
+		return account?.role === 'owner' ? account : undefined;
+	};
+	const protectedSession = (req: express.Request, origin: string) => {
+		const account = ownerAccount(req);
+		if (!account) return undefined;
+		return panelWorkspace(account, origin, () =>
+			tenantPortal.ownerSessionActive(account.sessionId, account.id), requesterFactory
+		);
+	};
 	app.disable('x-powered-by');
 	app.use((_req, res, next) => {
 		res.set({
@@ -125,14 +131,17 @@ export const createOwnerPanelApp = () => {
 			'X-Content-Type-Options': 'nosniff',
 			'Referrer-Policy': 'no-referrer',
 			'Content-Security-Policy':
-				"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+				"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
 			'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 		});
 		next();
 	});
-	app.use(createMcpRouter());
-	app.use('/api', express.json({ limit: '64kb', strict: true }));
-	app.use('/api', (req, res, next) => {
+	app.use('/automate/v1', tenantPortal.automation.api);
+	app.use(tenantPortal.assistant.mcp);
+	app.use(createMcpRouter(async (req, origin) => protectedSession(req, origin)));
+	const apiPaths = ['/api', '/conta/api'];
+	app.use(apiPaths, express.json({ limit: '64kb', strict: true }));
+	app.use(apiPaths, (req, res, next) => {
 		try {
 			const origin = safeOrigin(req.get('host'));
 			if (req.method !== 'GET' && req.get('origin') !== origin)
@@ -150,81 +159,45 @@ export const createOwnerPanelApp = () => {
 			res.status(400).json({ error: 'Endereço inválido.' });
 		}
 	});
+	app.use('/conta/api', tenantPortal.customer);
 	app.get('/api/auth', (req, res) => {
-		const values = cookies(req.get('cookie')),
-			origin = res.locals.origin;
-		let session = panelAuth.get(values[SESSION_COOKIE] || '', origin);
-		if (!session && values[PAIR_COOKIE]) {
-			const claim = panelAuth.claim(values[PAIR_COOKIE], origin);
-			if (claim) {
-				session = claim.session;
-				res.cookie(SESSION_COOKIE, claim.token, {
-					...cookieOptions,
-					expires: new Date(session.expiresAt),
-				});
-				res.clearCookie(PAIR_COOKIE, cookieOptions);
-			}
-		}
-		res.json(
-			session
-				? { authenticated: true, csrf: session.csrf, expiresAt: session.expiresAt }
-				: { authenticated: false }
-		);
-	});
-	let recentChallenges: number[] = [];
-	app.post('/api/pair', (_req, res) => {
-		recentChallenges = recentChallenges.filter(at => at > Date.now() - 60_000);
-		if (recentChallenges.length >= 8)
-			return res.status(429).json({
-				error: 'Muitas solicitações. Aguarde um minuto para gerar outro código.',
-			});
-		recentChallenges.push(Date.now());
 		try {
-			const challenge = panelAuth.challenge(res.locals.origin);
-			res.cookie(PAIR_COOKIE, challenge.token, {
-				...cookieOptions,
-				expires: new Date(challenge.expiresAt),
-			});
-			res.json({
-				code: challenge.code,
-				command: `!ai painel ${challenge.code}`,
-				expiresAt: challenge.expiresAt,
-			});
+			const session = protectedSession(req, res.locals.origin);
+			res.json(
+				session
+					? { authenticated: true, csrf: session.csrf, expiresAt: session.expiresAt }
+					: { authenticated: false }
+			);
 		} catch {
-			res.status(429).json({ error: 'Aguarde alguns minutos e tente novamente.' });
+			res.status(503).json({ error: 'Acesso do proprietário indisponível.' });
 		}
 	});
 	app.use('/api', (req, res, next) => {
-		const token = cookies(req.get('cookie'))[SESSION_COOKIE] || '';
-		const session = panelAuth.get(token, res.locals.origin);
-		if (!session)
-			return res.status(401).json({
-				error:
-					'Sua sessão terminou. Autorize este navegador novamente pelo WhatsApp.',
-			});
-		if (req.method !== 'GET' && req.get('x-csrf-token') !== session.csrf)
-			return res.status(403).json({
-				error: 'Proteção da sessão recusou a solicitação. Atualize a página.',
-			});
-		res.locals.session = session;
-		res.locals.token = token;
-		next();
+		try {
+			const session = protectedSession(req, res.locals.origin);
+			if (!session)
+				return res
+					.status(401)
+					.json({ error: 'Entre com a conta proprietária do Kozz Connect.' });
+			if (req.method !== 'GET' && req.get('x-csrf-token') !== session.csrf)
+				return res.status(403).json({
+					error: 'Proteção da sessão recusou a solicitação. Atualize a página.',
+				});
+			res.locals.session = session;
+			next();
+		} catch {
+			res.status(503).json({ error: 'Acesso do proprietário indisponível.' });
+		}
 	});
-	app.post(['/api/logout', '/api/logout-all'], async (req, res) => {
+	app.use('/api/tenant-activations', tenantPortal.operator);
+	app.post(['/api/logout', '/api/logout-all'], (req, res) => {
 		try {
 			const session: PanelSession = res.locals.session;
-			const { requester } = createPanelRequester(session);
-			// Begin boundary revocation while the session is active; revoke locally even if ZAPO is offline.
-			const revocation = ownerBoundary(requester, 'revoke_session', {
-				all: req.path === '/api/logout-all',
-			}).catch(() => {});
-			if (req.path === '/api/logout-all') clearPanelSessions();
-			else {
-				panelAuth.revoke(res.locals.token);
-				approvalQueue.clear(`web:${session.id}`);
-			}
-			await revocation.catch(() => {});
-			res.clearCookie(SESSION_COOKIE, cookieOptions);
+			const all = req.path === '/api/logout-all';
+			tenantPortal.endBrowserSession(req, res, all ? session.accountId : undefined);
+			void session.revokeDelegation(all).catch(() => {});
+			if (all) clearPanelSessions(session.accountId);
+			else forgetPanelSession(session);
 			res.json({ ok: true });
 		} catch {
 			res
@@ -235,20 +208,19 @@ export const createOwnerPanelApp = () => {
 	app.get('/api/state', async (_req, res) => {
 		try {
 			const session: PanelSession = res.locals.session;
-			const { requester } = createPanelRequester(session);
 			const usage = await summarizeAiUsage(100);
 			res.json({
 				expiresAt: session.expiresAt,
 				modules: moduleCatalog(),
 				posts: periodicGroups.load(),
-				pending: approvalQueue.list(ownerOrigin(requester)),
+				pending: approvalQueue.list(`web:${session.id}`),
 				activity: recentAudit(),
 				usage: {
 					calls: usage.totals.count,
 					errors: usage.totals.errors,
 					tokens: usage.totals.totalTokens,
 				},
-				selfChatId: session.requester.message.chatId,
+				selfChatId: session.selfChatId,
 				history: session.history,
 			});
 		} catch {
@@ -355,10 +327,8 @@ export const createOwnerPanelApp = () => {
 			if (socket && !socket.connected) throw new Error();
 			const session: PanelSession = res.locals.session;
 			socket?.onAnyOutgoing(capture);
-			const request = session.requester.ask.boundary(
-				session.requester.message.boundaryId,
-				'chat_status'
-			);
+			const requester = session.requester();
+			const request = requester.ask.boundary(requester.message.boundaryId, 'chat_status');
 			socket?.offAnyOutgoing(capture);
 			const { response } = await Promise.race([
 				request,
@@ -472,7 +442,7 @@ export const createOwnerPanelApp = () => {
 						.json({ error: 'Ação vencida ou já utilizada. Faça um novo pedido.' });
 				output.push(result.cancelled ? 'Ação recusada.' : resultText(result.result));
 			}
-			if (!panelAuth.get(res.locals.token, res.locals.origin))
+			if (!session.isActive())
 				return res.status(401).json({ error: 'Sua sessão terminou.' });
 			res.json({
 				text: output.join('\n').replace(/^\[#CalvoGpt?\]:\s*/i, ''),
@@ -489,13 +459,43 @@ export const createOwnerPanelApp = () => {
 	});
 	const publicDirectory = path.join(__dirname, 'public');
 	app.get('/', (_req, res) => {
-		res.sendFile(path.join(publicDirectory, 'index.html'));
+		res.sendFile(path.join(publicDirectory, 'cliente.html'));
 	});
+	const ownerPage =
+		(destination?: string): express.RequestHandler =>
+		(req, res, next) => {
+			try {
+				const account = tenantPortal.browserAccount(req);
+				if (!account)
+					return res.redirect(303, `/wpp/?voltar=${encodeURIComponent(destination ?? '/wpp' + req.originalUrl.replace(/^\/wpp(?=\/)/, ''))}`);
+				if (account.role !== 'owner')
+					return res.status(403).send('Esta área é exclusiva da conta proprietária.');
+				if (destination) return res.redirect(303, destination);
+				next();
+			} catch {
+				res.status(503).send('Acesso do proprietário indisponível.');
+			}
+		};
+	app.get('/proprietario', ownerPage('/wpp/conta/?modo=proprietario'));
+	app.get('/gestao', ownerPage('/wpp/conta/gestao/'));
+	app.get(/^\/conta\/(gestao|conversas|atividade)(?:\/|$)/i, ownerPage());
+	app.get(/^\/conta(?:\/(?!api(?:\/|$)).*)?$/, (_req, res) => {
+		res.sendFile(path.join(publicDirectory, 'painel-assets', 'index.html'));
+	});
+	app.get(
+		[
+			'/cliente.html',
+			'/login.css',
+			'/login.js',
+			'/assinaturas.css',
+		],
+		(req, res) => res.sendFile(path.join(publicDirectory, path.basename(req.path)))
+	);
 	app.use(
-		express.static(publicDirectory, {
+		'/painel-assets',
+		express.static(path.join(publicDirectory, 'painel-assets'), {
 			index: false,
 			dotfiles: 'deny',
-			fallthrough: true,
 		})
 	);
 	app.use((_req, res) => {
@@ -515,11 +515,29 @@ export const createOwnerPanelApp = () => {
 };
 export const startOwnerPanel = () => {
 	const port = Number(process.env.WPP_PANEL_PORT || 4890);
-	const server = createOwnerPanelApp().listen(port, '127.0.0.1', () =>
+	const tenantPortal = createTenantPortal();
+	let worker: ReturnType<typeof setInterval> | undefined;
+	const tick = () => {
+		void tenantPortal.assistant
+			.tickRoutines()
+			.catch(() => console.warn('[Kozz] Falha ao verificar rotinas.'));
+		void tenantPortal
+			.processPairingQueue()
+			.catch(() =>
+				console.warn('[Kozz] Não foi possível consultar a fila de pareamento.')
+			);
+	};
+	const server = createOwnerPanelApp(tenantPortal).listen(port, '127.0.0.1', () => {
 		console.log(
 			`[OwnerPanel] ouvindo em 127.0.0.1:${port}; acesso externo via /wpp/`
-		)
-	);
+		);
+		tenantPortal.assistant.recoverRoutines();
+		tick();
+		worker = setInterval(tick, 15_000);
+		worker.unref();
+	});
+	tenantPortal.automation.attach(server);
+	server.once('close', () => clearInterval(worker));
 	server.on('error', () =>
 		console.error('[OwnerPanel] Não foi possível iniciar o painel.')
 	);

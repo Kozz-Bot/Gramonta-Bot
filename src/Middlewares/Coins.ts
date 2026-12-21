@@ -1,7 +1,6 @@
 import { MessageObj } from 'kozz-module-maker/dist/Message';
 import { type Media, type MessageReceived } from 'kozz-types';
 import * as CoinsApi from 'src/API/CoinsApi';
-import { uploadMedia, uploadMediaFromMessage } from 'src/API/Firebase';
 
 /**
  * Make the callback return true or void to decrement the coins.
@@ -49,10 +48,16 @@ export const usePremiumCommand =
 				await CoinsApi.spendCoins(
 					userId,
 					amount,
-					await uploadAllMediaToBucket(requester.message)
+					process.env.KOZZ_TENANT_ID
+						? { messageId: requester.message.id, chatId: requester.message.chatId }
+						: await uploadAllMediaToBucket(requester.message)
 				);
 			}
 		} catch (e) {
+			if (process.env.KOZZ_TENANT_ID)
+				return requester.reply(
+					'Não foi possível consultar ou atualizar o CalvoBank desta instância.'
+				);
 			console.warn(e);
 			return requester.reply(`${e}`);
 		}
@@ -67,7 +72,9 @@ export const usePremiumCommand =
 const uploadAllMediaToBucket = async (
 	message: MessageReceived
 ): Promise<MessageReceived | undefined> => {
-	const fileUrl = message.media ? await uploadMediaFromMessage(message) : undefined;
+	const fileUrl = message.media
+		? await (await import('src/API/Firebase')).uploadMediaFromMessage(message)
+		: undefined;
 
 	return {
 		...message,
@@ -88,7 +95,7 @@ export const uploadMediaToBucket = async (
 	name: string,
 	media: Media
 ): Promise<string> => {
-	return uploadMedia(name, media);
+	return (await import('src/API/Firebase')).uploadMedia(name, media);
 };
 
 const canUsePremiumCommand = (

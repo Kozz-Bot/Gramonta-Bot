@@ -10,6 +10,7 @@ export const toolScopes: Record<string, string> = {
 	owner_chat_history: 'whatsapp.read',
 	owner_list_commands: 'whatsapp.commands',
 	owner_send_message: 'whatsapp.send',
+	owner_send_media: 'whatsapp.send',
 	owner_set_group_subject: 'whatsapp.groups',
 	owner_set_group_picture: 'whatsapp.groups',
 	owner_periodic_posts: 'whatsapp.automations',

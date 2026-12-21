@@ -19,7 +19,13 @@ export const createAutoStore = (
 			validateSettings(settings);
 			return settings;
 		}
-		const ownerIds = (process.env.AUTOTRAMONTA_OWNER_IDS || '')
+		const tenantNumber =
+			process.env.KOZZ_TENANT_ID && process.env.KOZZ_TENANT_NUMBER;
+		const ownerIds = (
+			tenantNumber
+				? tenantNumber.slice(1) + '@s.whatsapp.net'
+				: process.env.AUTOTRAMONTA_OWNER_IDS || ''
+		)
 			.split(',')
 			.map(id => id.trim())
 			.filter(Boolean);

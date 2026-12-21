@@ -1,5 +1,21 @@
 # Comandos da IA no próprio chat
 
+Em 2026-12-15, o executor passou a validar também a origem das mensagens de
+clientes do Kozz Connect. Ele recebe o namespace e a conexão registrados no
+gateway, confere ambos contra a instância do worker e repassa esses dados ao
+handler. Catálogo, memória e consultas de participantes usam essa mesma origem.
+
+No Kozz Connect, o adicional de IA precisa estar vigente. O executor usa a
+identidade verificada pelo WhatsApp e passa pelos middlewares do comando,
+incluindo comandos desativados, banimentos e mutes. O dono administra os
+banimentos apenas do próprio bot. `updates` fica disponível ao dono do
+Gramonta na infraestrutura.
+
+A regressão usa dois workers e o gateway reais com WhatsApp e Fuel IX
+simulados. Ela verifica `!ping` pelo `!ai`, a consulta de banimentos pelo dono,
+a recusa ao participante e a ausência de respostas no outro worker. O teste de
+origem também cobre namespace/conexão divergentes e plano expirado.
+
 Em 2026-11-08 foi corrigida a propagação da Promise do middleware de dono e a
 espera da ajuda/cobrança. O executor aguarda o handler e devolve
 `handlerCompleted`, `replies`, `outputs` de texto/mídia/figurinha e `outcome`

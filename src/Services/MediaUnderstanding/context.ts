@@ -99,18 +99,43 @@ const readMediaMessage = async (
 		if (replyEvent) socket?.removeAllListeners(replyEvent);
 	}
 };
+const knownChatMedia = (ctx: Context, id: string) => {
+	const known = ctx.known.get(id);
+	if (!known)
+		throw new AiToolInputError(
+			'Use somente IDs de mídias do pedido ou do histórico deste chat retornado por get_chat_context. Não invente IDs.'
+		);
+	return known;
+};
+export const chatMediaIndex = (r: MessageObj) =>
+	[...state(r).known.values()].map(message => ({
+		id: message.id,
+		messageType: message.messageType,
+		mimeType: message.media?.mimeType,
+		caption: message.body?.slice(0, 140),
+	}));
+export const resolveChatMedia = async (r: MessageObj, id: string) => {
+	const chat = sourceChatId(r);
+	const known = knownChatMedia(state(r), id);
+	const message = known.media?.data ? known : await readMediaMessage(r, id);
+	if (!message || message.id !== id || (message.chatId || message.to) !== chat)
+		throw new AiToolInputError('Essa mídia não está disponível neste chat.');
+	if (!message.media?.data)
+		throw new AiToolInputError(
+			message.mediaUnavailable === 'too_large'
+				? 'Essa mídia excede o limite de 32 MB.'
+				: 'Não consegui recuperar essa mídia. Ela pode ter expirado ou estar indisponível. Peça para reenviar o arquivo.'
+		);
+	return { ...message, media: message.media };
+};
+
 export const prepareChatMedia = async (
 	r: MessageObj,
 	id: string,
 	window: MediaWindow = {}
 ) => {
-	const chat = sourceChatId(r),
-		ctx = state(r),
-		known = ctx.known.get(id);
-	if (!known)
-		throw new AiToolInputError(
-			'Use somente IDs de mídias do pedido ou do histórico deste chat retornado por get_chat_context. Não invente IDs.'
-		);
+	const ctx = state(r);
+	knownChatMedia(ctx, id);
 	const key = JSON.stringify([
 		id,
 		window.startSeconds ?? 0,
@@ -124,15 +149,7 @@ export const prepareChatMedia = async (
 		ctx.prepared.set(
 			key,
 			(async () => {
-				const message = known.media?.data ? known : await readMediaMessage(r, id);
-				if (!message || message.id !== id || (message.chatId || message.to) !== chat)
-					throw new AiToolInputError('Essa mídia não está disponível neste chat.');
-				if (!message.media?.data)
-					throw new AiToolInputError(
-						message.mediaUnavailable === 'too_large'
-							? 'Essa mídia excede o limite de 32 MB.'
-							: 'Não consegui recuperar essa mídia. Ela pode ter expirado ou estar indisponível. Peça para reenviar o arquivo.'
-					);
+				const message = await resolveChatMedia(r, id);
 				const interpretation = await interpretMedia(message.media, window);
 				return {
 					role: 'user' as const,

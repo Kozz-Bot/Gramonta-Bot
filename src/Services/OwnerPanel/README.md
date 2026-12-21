@@ -1,6 +1,8 @@
 # Central web do Gramonta
 
-Acesso externo: `/wpp/`, na origem **HTTPS** gerenciada pela infraestrutura.
+A conta do cliente abre em `/wpp/`, na origem **HTTPS** gerenciada pela
+infraestrutura. O painel React abre em `/wpp/conta/` e reúne as funções do cliente
+e do proprietário.
 `/wpp` redireciona para `/wpp/`. O API Gateway da porta 8000 encaminha a rota
 para `127.0.0.1:4890`. O painel executa dentro do processo existente `kozz-bot`;
 não há outro processo PM2 nem porta pública nova. A porta interna pode ser
@@ -8,31 +10,30 @@ alterada com `WPP_PANEL_PORT`, mantendo o destino do proxy correspondente.
 
 ## Entrar
 
-1. Abra `/wpp/` no navegador e clique em **Autorizar pelo WhatsApp**.
-2. Envie para você mesmo o comando `!ai painel CÓDIGO` exibido.
-3. Volte ao navegador. Ele conclui o login automaticamente.
+1. Entre no Kozz Connect com o e-mail e a senha da conta proprietária.
+2. Use **Gestão de instâncias**, **Conversas** e **Ações e atividade** no menu.
+   Na **Visão geral**, use **Ferramentas do proprietário** para acessar o
+   assistente administrativo do Gramonta. O modo aparece mesmo quando a conta
+   proprietária está sem instâncias de cliente.
+   Em **Kozz Automate**, abra **Comandos e posts do Gramonta**.
 
-O login também aceita `!aí painel CÓDIGO` quando o corretor do celular acrescenta
-o acento; a validação usa a mesma normalização do parser de comandos.
+Os endereços antigos `/wpp/proprietario/` e `/wpp/gestao/` redirecionam para
+a Visão geral no modo proprietário e para `/wpp/conta/gestao/`. O painel
+continua usando as rotas existentes e o mesmo armazenamento.
 
-Só a própria conta, no chat consigo mesma, pode conceder acesso. Não use códigos
-de navegadores abertos por outra pessoa. O código vence em cinco minutos. A
-sessão vale **30 dias corridos a partir da autorização**, sem renovação automática.
-A mensagem do aparelho é validada na entrada, e a ZAPO emite uma autorização
-própria do navegador, vinculada à conta autenticada e com a mesma expiração.
-A prova curta de quinze minutos continua valendo para comandos comuns do WhatsApp.
+O nível Proprietário pertence à conta cujo ID interno está configurado em
+`WPP_OWNER_ACCOUNT_ID` no ambiente privado do `kozz-bot`. O operador configura
+o ID de uma conta já cadastrada. As demais contas têm nível Cliente, inclusive
+quando cadastram o mesmo WhatsApp do Gramonta. `WPP_OWNER_PHONE` identifica a
+sessão do WhatsApp usada pelas ferramentas privadas do Gramonta.
+A sessão do Kozz Connect vale sete dias
+e permanece válida após o reinício do serviço. Conversas da central e prévias
+ficam em memória e são descartadas no reinício.
 
-As sessões sobrevivem aos reinícios do bot e da ZAPO. Códigos de entrada,
-conversas web e prévias pendentes continuam em memória e são descartados ao
-reiniciar. Os acessos antigos de quatorze minutos não são promovidos: entre
-uma vez novamente para receber uma sessão de trinta dias.
-
-**Sair da central** revoga apenas o navegador atual. **Encerrar todos os acessos**
-revoga todos os navegadores; também pode ser feito enviando `!ai painel sair`
-(ou `!ai painel revogar`) no chat consigo mesmo. A revogação local é persistida,
-invalida as prévias e bloqueia chamadas ainda em andamento antes da próxima
-ferramenta. Se a ZAPO estiver indisponível, o logout web continua removendo a
-sessão local; a autorização da boundary não pode mais ser usada pelo painel.
+**Sair da central** encerra a sessão atual do Kozz Connect. **Encerrar todos os
+acessos** termina todas as sessões da conta e revoga agentes externos. O
+mesmo encerramento geral está disponível no chat consigo mesmo com
+`!ai painel sair` ou `!ai painel revogar`.
 
 O endereço externo deve manter seu Host original ao passar pela infraestrutura
 até o API Gateway (`changeOrigin: false`). A origem é comparada com
@@ -40,6 +41,136 @@ até o API Gateway (`changeOrigin: false`). A origem é comparada com
 loopback; o TLS termina na infraestrutura, conforme orientação do proprietário.
 Cookies são sempre Secure: o endereço HTTP direto do servidor não permite login.
 Não há necessidade de expor a porta 4890 ou de habilitar CORS.
+
+## Contas e ativações do Kozz
+
+Em `/wpp/`, a pessoa entra ou cria conta com e-mail e senha. O painel do
+cliente abre em `/wpp/conta/` e tem as páginas **Visão geral**,
+**Instâncias**, **Pagamentos** e **Conta**.
+
+- **Instâncias** cadastra outro número no mesmo login e mostra o plano, a
+  vigência, o acesso à IA e o QR de cada número. O cliente pode editar um
+  pedido até a aprovação.
+- **Pagamentos** mostra a mensalidade e as instruções do Pix para cada
+  pedido pendente, com acesso ao envio do comprovante.
+- **Conta** mostra o e-mail e o nível de acesso e permite encerrar a sessão.
+
+Os dados e sessões ficam em `.runtime/tenant-activation/`.
+
+O frontend React fica em `dashboard/`. As páginas carregam dados pelos
+loaders do React Router usando `/wpp/conta/api/`. As consultas por página
+usam `session`, `overview`, `activations`, `activations/:id` e `payments`.
+`npm run check:dashboard` confere os tipos do frontend. `npm run build`
+compila o bot e gera os arquivos estáticos em `dist/Services/OwnerPanel/public/painel-assets/`.
+
+Cada instância custa R$ 20 por mês. O adicional opcional do comando de IA
+custa R$ 15 por mês para o número selecionado. O responsável informa
+`WPP_SUBSCRIPTION_PIX_KEY` e `WPP_SUBSCRIPTION_WHATSAPP` (formato internacional
+com `+`) na configuração privada do processo. Com os dois valores configurados, o cliente vê as
+instruções e pode enviar o comprovante ao contato do responsável no WhatsApp.
+
+Depois de confirmar o crédito, o proprietário abre **Gestão de instâncias** em
+seu painel privado, busca o número ou o e-mail, abre a instância e seleciona a
+data de vigência em **Aprovar Pix**.
+A confirmação registra o pagamento e enfileira a ativação uma única vez. O
+cliente vê o pagamento aprovado e o estado da instância. Quando existe um
+vínculo no gerenciador, a página acompanha a conexão do WhatsApp.
+
+Para cada número aprovado, a fila cria um processo de pareamento ZAPO
+isolado no PM2. A tela da instância acompanha a confirmação do Pix. Em
+**Instâncias**, abra o número aprovado em um computador
+ou em outra tela. No telefone desse número, abra **Dispositivos conectados**,
+toque em **Conectar dispositivo** e escaneie o QR com a câmera do WhatsApp.
+O painel exibe a validade do QR e acompanha as trocas feitas pela ZAPO.
+Quando a tentativa terminar, **Gerar novo QR** inicia outra. A tentativa
+preserva o banco de sessão. O painel distingue um QR vencido, um número
+diferente do aprovado e uma identidade que o WhatsApp não informou em formato
+verificável. O diretório privado por ativação fica em
+`.runtime/tenant-activation/pairing/<id>/`. O processo de pareamento termina ao
+vincular a conta, ao acabar a sequência de códigos ou após dez minutos.
+Após o vínculo, a fila confere o número
+gravado no SQLite e aguarda o processo de pareamento sair antes de iniciar o
+ZAPO permanente e o bot. O ZAPO reabre o mesmo banco. O bot usa o subdiretório
+`bot/` para seus dados. O painel informa **WhatsApp online** assim que a
+sessão estiver pronta e os comandos do plano estiverem registrados.
+
+O bot de cliente registra o catálogo completo de comandos no seu próprio
+namespace. `!help` mostra os usos e o Kozz Automate controla os comandos
+por instância. `!ai` é registrado com o adicional vigente e atua no chat de
+origem. Ao vencer a mensalidade, os dois processos encerram e conservam a
+sessão. A gestão permite renovar a vigência da instância.
+
+Os comandos de dono exigem a própria conta do WhatsApp conectado. Uma chave
+do Kozz Automate tem identidade própria. Em **Kozz Automate → Mídias dos
+comandos**, a conta da instância pode enviar, ver, substituir e remover a
+figurinha do `!antitodos`, as de vitória e derrota do `!wordle` e os arquivos
+por horário do `!autostatus`. O `!debug` também usa a figurinha de vitória.
+As imagens estáticas podem ser PNG, JPEG ou WebP. Figurinhas animadas precisam
+estar em WebP, medir 512 × 512 e ter até 480 KB. Os horários de vídeo aceitam
+MP4 de até 64 MB, com H.264 e áudio AAC opcional. Aos sábados são publicados
+os primeiros 90 segundos. Os horários seguem o fuso de Brasília.
+
+As alterações de mídia valem no próximo uso. Os grupos e a ativação da agenda
+continuam no `!autostatus`. Pelo WhatsApp, ainda é possível citar mídia e usar
+`!save tagged` ou `!save periodic NOME`, com o nome sem extensão conforme
+`!autostatus agenda`.
+
+O painel indica as integrações que dependem de configuração. O operador pode
+definir em `bot/.integrations.env` no diretório privado da ativação um endpoint
+CalvoBank isolado com `COINS_API_BASE_URL` e `COINS_TOKEN`, o servidor RPG com
+`CHAT_RPG_BASE_URL` e `CHAT_RPG_TOKEN`, ou `SPOTIFY_REFRESH_TOKEN` da conta da
+instância. `!cnpj` também exige `API_BRASIL_BEARER` e
+`API_BRASIL_DEVICE_TOKEN`. Reinicie o bot da instância após alterar o arquivo.
+A consulta `!news today` pode usar o provedor comum, e a busca de notícias usa
+o CalvoBank da instância. O envio de avisos por `!updates` é uma função da
+infraestrutura do Gramonta.
+
+### Gestão de instâncias
+
+- **Nova instância** cadastra um número para uma conta existente. O pedido fica
+  pendente até a confirmação do Pix.
+- **Gerenciar** abre o número, o e-mail, o plano, a vigência e o estado da conexão.
+  O proprietário pode editar o número e o adicional de IA e ajustar a vigência
+  de pedidos aprovados. Os processos de clientes aplicam o plano e a vigência no
+  próximo ciclo da fila.
+- A troca de um número aprovado transfere a vigência para o novo número e cria
+  seu próprio QR. O registro antigo fica acessível no filtro **Arquivadas** e
+  conserva os dados e credenciais originais. Seu plano já foi transferido para
+  o novo registro. Uma nova troca deve partir da instância atual.
+- **Arquivar instância** retira a instância da conta do cliente, bloqueia o acesso
+  às suas integrações e agenda a parada dos processos. **Restaurar instância**
+  volta a exibir a instância e retoma os processos se o plano estiver vigente
+  e o pareamento ainda for válido.
+- **Instâncias da infraestrutura** mostra a conexão de Gramonta e Maquinário e
+  mantém o reinício operacional. O vínculo do Gramonta com a conta proprietária
+  fica protegido no cadastro. O reinício de um cliente inclui seu bot e ZAPO.
+  O gerenciador confere os nomes, scripts e diretórios no PM2.
+
+A conta do cliente só mostra **WhatsApp online** quando o número conectado
+corresponde ao aprovado e o gateway confirma conexão, registro e ausência de
+QR pendente. A adoção quita o trabalho na fila de provisionamento sem apagar a
+aprovação. Reiniciar pelo painel conserva o banco da sessão e o nome do
+processo. A configuração canônica dos processos continua em
+`Projects/ecosystem.config.cjs`.
+
+No diretório do Gramonta, a equipe de operação pode consultar o estado com
+`node --env-file=.env scripts/manage-zapo.cjs status` e solicitar um reinício
+com `node --env-file=.env scripts/manage-zapo.cjs restart NOME`.
+
+O trabalho de provisionamento usa `aiEnabled` e `paidThrough` aprovados pelo
+operador. O provisionador preenche
+`KOZZ_TENANT_ID`, `KOZZ_TENANT_AI_ENABLED` e `KOZZ_TENANT_PAID_THROUGH` (fim
+da vigência em milissegundos Unix). O módulo `!ai` checa a opção e a vigência
+antes de executar comandos. A preferência pendente no painel do cliente não é
+usada como autorização.
+
+O gateway `kozz-connect-gw` escuta em `127.0.0.1:4523` e atende os namespaces
+`tenant-<id>`. Os clientes usam as rotas de conta do `/wpp/`. Os processos
+referenciam o código compilado e a chave de assinatura do servidor por caminhos
+locais. Em um reinício do servidor, a fila recupera os processos ausentes das
+contas pareadas e vigentes. Consulte `pm2 list` e `/wpp/conta/gestao/` para verificar
+a ativação. Um processo online no PM2 ainda precisa confirmar registro do
+WhatsApp e do catálogo antes de aparecer online no painel.
 
 ## Recursos
 
@@ -55,7 +186,7 @@ Não há necessidade de expor a porta 4890 ou de habilitar CORS.
   sua própria autorização. Desmarcar todos os métodos permite definir uma lista.
   Essas mudanças preservam escopos/chats/prazo e invalidam prévias anteriores.
 
-- **Visão geral:** módulos, grupos selecionados, ações pendentes e estado real
+- **Ações e atividade:** módulos, grupos selecionados, ações pendentes e estado real
   de conexão/registro da sessão WhatsApp (sem QR ou credenciais).
 - **Assistente IA:** conversa pelo Fuel IX usando as ferramentas privadas já
   existentes. As respostas ficam no painel. Geração de imagem/áudio e mensagem
@@ -83,38 +214,30 @@ antes da ação; falhas ou resultados incertos não geram repetição automátic
 
 ## Proteções
 
-- Prova recente recebida do aparelho e revalidada pela ZAPO ao autorizar o login.
-  Somente um comando explícito `!ai painel CÓDIGO` no chat consigo mesmo pode
-  criar a autorização duradoura; uma autorização existente não pode criar outra.
-  Em cada ferramenta/confirmação, a ZAPO verifica a autorização de trinta dias,
-  sua expiração/revogação e a conta WhatsApp atual. Tokens inválidos não recaem
-  sobre a prova curta. O painel não fabrica novas mensagens `fromMe`.
-- Cookies HttpOnly/Secure/SameSite=Strict limitados a `/wpp/`; identificadores
-  aleatórios de 256 bits, armazenados no servidor apenas pelo hash. O cookie
-  temporário do desafio é substituído por uma nova sessão após a autorização.
-- Sessões persistidas atomicamente em `.runtime/owner-panel/sessions.json`,
-  diretório 700/arquivo 600: hash do cookie, origem, CSRF, validade, metadados da
-  mensagem original (sem código/corpo/anexos) e credencial interna da boundary.
-  Essa credencial fica apenas no servidor e nunca é enviada ao navegador/Fuel IX.
-  A ZAPO conserva somente seu hash na tabela `kozz_owner_ai_web_grants`, junto à
-  conta, ID da mensagem de origem e validade. Arquivos inválidos bloqueiam o acesso sem serem
-  apagados ou substituídos automaticamente.
-- Mutações exigem origem HTTPS exata e token CSRF da sessão. Não há API web
-  pública de aprovação de códigos ou possibilidade de confirmar pelo modelo.
-- Dados, nomes e textos são renderizados como texto, sem execução de HTML.
-  CSP restringe scripts, estilos e conexões à própria origem e impede iframes.
-- APIs usam `Cache-Control: no-store`; sem dados de sessão em localStorage,
-  query strings, URLs ou logs. Pesquisas e históricos usam POST com JSON.
-- Código do login não entra na conversa enviada ao Fuel IX. As conversas/dados
-  consultados para responder seguem o processamento normal da IA existente.
-- Criação de desafios limitada a oito por minuto e cem desafios simultâneos.
-  A sessão aceita apenas uma operação de IA/ação por vez.
+- A central, a gestão e o consentimento web do MCP do proprietário validam
+  a sessão do Kozz Connect e o nível Proprietário a cada acesso.
+- O servidor pede à ZAPO uma delegação interna de cinco minutos na primeira
+  ferramenta que consulta ou age no WhatsApp. O pedido assinado é válido por
+  trinta segundos e a ZAPO rejeita reuso. A emissão exige o WhatsApp registrado
+  com o número exato do Gramonta. O login e a gestão abrem mesmo durante uma
+  indisponibilidade do WhatsApp.
+- O cookie HttpOnly/Secure/SameSite=Strict é limitado a `/wpp/`. O identificador
+  aleatório de 256 bits fica salvo como hash no banco de contas. A
+  credencial interna da ZAPO fica no servidor e a boundary armazena seu hash.
+- Mutações exigem origem HTTPS exata e token CSRF da sessão. Cada sessão
+  aceita uma operação de IA ou confirmação por vez.
+- Dados, nomes e textos são renderizados como texto. A política de conteúdo
+  restringe scripts, estilos e conexões à própria origem e impede iframes.
+- APIs usam `Cache-Control: no-store`. Pesquisas e históricos usam POST com JSON.
 - Acesso negado não revela stack traces, QR, caminhos privados ou respostas
   brutas de provedores. Aprovações não equivalem a entrega/leitura no WhatsApp.
 
 ## Desenvolvimento e ativação
 
-Fontes: `auth.ts`, `sessionStore.ts`, `server.ts`, `bridge.ts` e `public/`.
+Fontes em `auth.ts`, `server.ts`, `bridge.ts` e `public/`.
+A assinatura usa o arquivo privado `.runtime/owner-panel/boundary.key` com 32 bytes
+e modo 600. A ZAPO principal recebe o caminho em `ZAPO_OWNER_PANEL_KEY_FILE`
+pelo PM2. O bot permite configurar o mesmo caminho em `WPP_OWNER_PANEL_KEY_FILE`.
 O build Babel existente copia HTML/CSS/JS para `dist/Services/OwnerPanel/public/`.
 Não é necessário instalar dependências nem publicar em hospedagem externa.
 
@@ -124,7 +247,6 @@ Checks na aplicação:
 npm run build
 npx tsc --noEmit --pretty false
 node test/owner-panel.test.cjs
-node test/owner-panel-ui.test.cjs
 node test/owner-ai.test.cjs
 node test/owner-ai-handler.test.cjs
 node test/fuelix-web-search.test.cjs
@@ -163,4 +285,227 @@ do transporte, recusa por troca de conta e revogação persistente. `kozz-bot`,
 `kozz-zapo` e `ai-test-zapo` reiniciados e confirmados online; Gramonta conectado,
 registrado e sem QR. `/wpp/` e assets responderam 200; APIs recusaram ausência de
 sessão (401) e origem hostil (403). Login real do proprietário não foi simulado;
-o próximo login emitirá a autorização/cookie de trinta dias.
+esse era o prazo do login antigo por código.
+
+## Kozz Automate
+
+A aba [Kozz Automate](https://gramont.digital/wpp/conta/kozz-automate/)
+permite ativar ou desativar comandos por instância e gerar, substituir ou revogar
+a chave de integração. Cada controle vale para o comando, seus métodos e aliases
+no WhatsApp e nas execuções pela API. Os módulos do Gramonta vinculado aparecem
+conforme iniciam. Em instâncias de clientes online, a lista consulta os métodos
+registrados no gateway da própria instância. A chave é exibida ao ser gerada e só seu hash é
+persistido. Todos os acessos usam a instância da chave e requerem vigência.
+O WhatsApp precisa estar vinculado e disponível para ações e consultas a chats.
+
+### API externa
+
+Base HTTPS em `/wpp/automate/v1`. Use `Authorization: Bearer SUA_CHAVE`.
+Rotas POST recebem JSON e exigem `Idempotency-Key`. Reutilize o mesmo
+identificador e o mesmo corpo para repetir uma requisição após perder a resposta.
+O servidor conserva o resultado por até 24 horas e impede que outro corpo use o
+mesmo identificador. Trate `uncertain: true` como resultado a verificar pela
+API ou pelos eventos antes de tentar com outro identificador.
+
+| Método e caminho | Uso |
+| --- | --- |
+| `GET /commands` | Catálogo, métodos e estado dos comandos da instância |
+| `GET /status` | Estado de conexão, registro e disponibilidade do WhatsApp |
+| `GET /chats?limit=30` | Conversas disponíveis e seus identificadores |
+| `GET /chats/{chatId}/messages?limit=20` | Resumo de mensagens recentes |
+| `GET /chats/{chatId}/messages/{messageId}` | Mensagem e mídia disponível no chat indicado |
+| `POST /commands/run` | `{ chatId, command, messageId?, mentionedContactIds? }` |
+| `POST /messages` | `{ chatId, text }` |
+| `POST /polls` | `{ chatId, name, options, selectableCount? }` |
+
+```sh
+curl -X POST 'https://gramont.digital/wpp/automate/v1/commands/run' \
+  -H "Authorization: Bearer $KOZZ_AUTOMATE_KEY" \
+  -H 'Idempotency-Key: ping-001' \
+  -H 'Content-Type: application/json' \
+  -d '{"chatId":"123@s.whatsapp.net","command":"!ping"}'
+```
+
+Use o formato do WhatsApp para comandos, por exemplo `!s` com o identificador
+de uma mensagem do mesmo chat em `messageId`. `mentionedContactIds` aceita uma
+lista de até vinte JIDs obtidos na mesma instância. As respostas dos comandos
+normalmente aparecem no chat de destino. `handled` indica que o handler foi
+executado. Ao enviar texto ou enquete diretamente, o indicador `submitted`
+confirma a submissão ao WhatsApp. A prova do proprietário segue o fluxo
+existente do WhatsApp e do [OwnerMCP](../OwnerMCP/README.md).
+
+### Eventos
+
+Abra `wss://gramont.digital/wpp/automate/v1/events` em um cliente que possa
+configurar o cabeçalho `Authorization` no upgrade. A primeira mensagem
+`connected` inclui a lista de eventos. A assinatura no gateway pode levar
+alguns segundos para começar a encaminhar. Os quadros JSON têm
+`{ event, data, timestamp }` e incluem conexão, mensagens, recibos, alterações,
+reações, enquetes, grupos, presença e digitação. Baixe os anexos pela API de
+mensagens. A conexão entrega eventos ao vivo. Use o histórico da API para
+recuperar mensagens após uma desconexão e o código `1008` para detectar
+expiração ou revogação do acesso.
+
+### Operação
+
+As chaves, os comandos desativados e os identificadores idempotentes ficam em
+`.runtime/tenant-activation/automate.sqlite`. Os workers leem o banco
+compartilhado e recebem comandos por um socket Unix no diretório privado de cada
+bot. Nenhum novo processo PM2 permanente é necessário. Mudanças completas na
+integração exigem compilar a aplicação, o gateway Kozz, o ZAPO e o API Gateway
+externo. Reinicie os processos correspondentes, incluindo os pares de clientes
+ativos que usam o código compartilhado, preservando as sessões.
+
+## Assistente de IA do Kozz Connect
+
+Na **Visão geral** do [Kozz Connect](https://gramont.digital/wpp/conta/),
+selecione uma instância com o adicional de IA ativo. O chat usa o Fuel IX e
+opera no WhatsApp vinculado a essa instância. O assistente pode localizar
+conversas pelo índice local da instância, consultar mensagens recentes e listar os
+comandos disponíveis. A busca apresenta o horário da última mensagem conhecida
+para distinguir nomes parecidos e conversas sem histórico local.
+O assistente usa as últimas doze mensagens como contexto. **Salvar conversa**
+guarda as mensagens da conversa na conta e instância selecionadas. Abra o
+seletor **Conversas salvas** para retomar. As mensagens seguintes são salvas
+nessa mesma conversa. **Nova conversa** abre um chat em branco.
+
+O chat e os agentes externos preparam prévias de textos, enquetes e comandos.
+A área **Confirmações do WhatsApp** fica ao lado do chat no desktop e abaixo
+da conversa em telas estreitas. A prévia mostra o destino e o conteúdo de
+cada pedido. Use **Enviar ao WhatsApp**,
+**Autorizar comando** ou **Recusar** na prévia. Digitar `Confirmo` no chat
+mostra onde revisar ou informa que não há uma ação pendente. A prévia expira
+em dez minutos e seu estado aparece no histórico de ações. Expanda uma linha
+do histórico para consultar o destino, o conteúdo e o resultado registrado.
+A lixeira remove a confirmação do painel. Ao excluir uma prévia pendente,
+o pedido fica cancelado; ações em execução aguardam um resultado. Os comandos disponíveis nesse fluxo
+são os autorizados para execução no chat selecionado. Um envio concluído
+indica submissão ao WhatsApp. Recibos e entrega podem ser conferidos no chat.
+
+### Conectar um agente externo
+
+Adicione `https://gramont.digital/wpp/connect/mcp` a um cliente que suporte MCP
+remoto por HTTP e OAuth. O cliente registra o callback e abre a autorização.
+Entre na conta Kozz Connect, confira o nome e o callback, selecione a instância
+e confirme. A autorização permite consultas. A opção **Permitir pedidos de
+envio e execução de comandos** também habilita ferramentas que criam prévias.
+
+O consentimento vale por até sete dias, limitado pela vigência da instância.
+A área **Agentes externos** permite revogar a conexão. O acesso e as prévias
+da conexão revogada perdem a validade. Cada chamada verifica o plano e a
+autorização. Use `whatsapp_action_status` para acompanhar um pedido no agente.
+
+O MCP de clientes usa descoberta OAuth, autorização por código com PKCE S256,
+escopos `whatsapp.read` e `whatsapp.actions` e o mesmo prefixo `/wpp/`. Expõe
+Streamable HTTP com as versões `2025-11-25`, `2025-06-18` e `2025-03-26`.
+As credenciais têm hashes persistidos em
+`.runtime/tenant-activation/assistant.sqlite`, junto com aprovações e suas
+decisões. O endpoint usa a origem HTTPS `WPP_MCP_ORIGIN`. O chat usa
+`FUELIX_API_KEY` e o modelo configurado em `LLM_MODEL`.
+
+Para ativar uma atualização completa, compile o Gramonta e o API Gateway,
+reinicie `kozz-bot` e `api-gateway` e atualize eventuais workers de clientes
+já ativos que executam `dist/tenant-worker.js`. Verifique os processos e o
+pareamento após o reinício. Os testes focados estão em
+`test/tenant-assistant.test.cjs` e `test/tenant-gateway.test.cjs`.
+
+### Rotinas de IA no Kozz Automate
+
+Com o adicional de IA vigente, selecione a instância em Kozz Automate e salve
+as instruções, frequência, hora e fuso IANA. A rotina começa em leitura.
+Cada permissão marcada autoriza a respectiva ação sem revisão por execução,
+inclusive em **Rodar agora**. Especifique ação e destino nas instruções.
+Pausar mantém a execução manual disponível. Salve as alterações antes de rodar.
+
+O painel consulta a fila a cada 15 segundos. O arquivo privado
+`.runtime/tenant-activation/routines.sqlite` guarda uma configuração por
+conta e ativação e as últimas 30 execuções. A reserva e o avanço da agenda
+ocorrem na mesma transação antes de chamar a IA. Após indisponibilidade, a
+fila processa uma ocorrência atrasada e calcula a próxima a partir de agora.
+O listener único marca execuções interrompidas como falhas sem repetir ações.
+Confira o WhatsApp antes de repetir uma operação incerta.
+
+A autorização do plano e da instância é revalidada pelo TenantAI e pelo
+Automate. Não é necessário cliente MCP.
+A rotina usa o recurso `chat_history_page` da ZAPO pelo Gateway. É preciso
+atualizar os dois módulos juntos. O chat interativo, a API pública e o MCP
+mantêm seus contratos. A IA escolhe se precisa de outra página repetindo
+`whatsapp_chat_history`. O servidor conserva o cursor por conversa e execução.
+O painel permite abrir as páginas anteriores a partir dos links do resultado.
+Uma execução manual retorna HTTP 202 e o painel acompanha seu andamento.
+
+- Cada consulta busca até 30 mensagens (15 por padrão), das mais novas às
+  mais antigas. Não há limite total de páginas ou mensagens por conversa.
+  Uma página com dados renova a janela de 75 s e não consome o limite de
+  seis rodadas sem avanço ou doze chamadas comuns. O modelo tem até 25 s
+  por resposta, a ZAPO tem 15 s por página e o transporte aguarda até 18 s.
+- A execução retém as duas rodadas recentes e notas cumulativas do modelo
+  (até 6 mil caracteres). O modelo pode resumir ou omitir detalhes. O texto
+  de cada mensagem é limitado a 1.500 caracteres e as mídias não são baixadas.
+  Páginas com texto cortado ou registros ilegíveis indicam conteúdo parcial.
+- O resultado indica quantos registros foram consultados e se ainda havia
+  páginas. O fim indica apenas que os dados locais se esgotaram. A sincronização
+  pode estar incompleta. O histórico é dinâmico, sem instantâneo. Se o cursor
+  desaparecer, a consulta falha em vez de recomeçar ou repetir ações.
+
+## Proteção do supervisor e teste isolado
+
+O Connect consulta o PM2 por `TenantActivation/pm2.ts`. Antes de chamar a CLI,
+`pm2-supervisor.ts` confere o PID, a identificação do daemon em /proc, os
+sockets locais RPC e PUB, a posse dos dois descritores e a conexão RPC. Mesmo
+uma consulta da CLI pode iniciar outro daemon. Se o supervisor não puder ser
+identificado, investigar pelo sistema operacional antes de abrir a CLI.
+Uma resposta de inventário sem exatamente um kozz-bot e um kozz-connect-gw
+é rejeitada. O provisionamento pode ficar pendente até a próxima rodada.
+Isso não atesta a supervisão do systemd nem impede mudanças entre verificação
+e execução. A ZAPO também protege o diretório de sessão com flock.
+
+No diretório do Gramonta, `npm run test:connect` usa Bash, Node 24, as
+dependências instaladas e os pacotes compartilhados canônicos. Verifica os
+tipos do bot e do dashboard, compila gateway, ZAPO, bot e frontend em uma
+árvore temporária e executa casos do Connect com provedores simulados.
+O script exclui a árvore temporária ao sair e não escreve no dist ativo.
+Os pacotes compartilhados module-maker, boundary-maker e types ainda precisam
+estar disponíveis. O comando não comprova a instalação do zero via Git.
+
+### Verificação de checkout para CI
+
+Em Linux, com Bash, Git, Node 24, Bun 1.3.11, FFmpeg e `libsecret-1-dev`, rode
+`npm run verify:connect` na raiz do Gramonta. Mantenha os checkouts irmãos no
+layout `kozz/framework/kozz-{types,boundary-maker,module-maker,gw,zapo}`,
+`kozz/instances/kozz-api` e `API-Gateway` ao lado de `kozz`. Use um `TMPDIR`
+com espaço suficiente para as dependências e os builds. A instalação é em
+árvore temporária, com cache vazio e sem reutilizar `dist`, `node_modules`,
+dados dos handlers, sessões, configuração do host ou a pasta do Baileys.
+O script imprime os SHAs e rejeita alterações locais no modo padrão;
+`npm run verify:connect -- --worktree` aceita um candidato não commitado e
+identifica essa diferença no log. O modo de checkout é o usado em CI.
+
+A ordem é Types → Boundary Maker → Module Maker → Gateway/ZAPO → Gramonta.
+O Gramonta usa o `bun.lock` congelado e recompõe os links canônicos `file:`;
+os pacotes compartilhados e a API usam `npm ci`. As suítes contam somente
+testes aprovados. Há verificações independentes de roteamento, persistência
+após reinício e painel, com portas locais efêmeras e transporte simulado.
+`npm test` roda os testes Node do Gramonta sobre os artefatos já construídos;
+para checar a origem dos artefatos, use `verify:connect`.
+
+O GitHub Actions roda no repositório privado `kozz-api`, para que os testes
+não precisem carregar código privado em um workflow público. Configure
+`CONNECT_{TYPES,BOUNDARY_MAKER,MODULE_MAKER,GATEWAY,ZAPO,GRAMONTA,EDGE}_SHA`
+nesse repositório com os SHAs completos publicados. O próprio SHA da API é o
+da execução do workflow. Após atualizar a matriz, dispare o workflow nesse
+repositório. Não use um runner de produção.
+
+### Matriz de borda e reversão
+
+| Rotas públicas | Destino com a configuração atual | Com o seletor habilitado |
+| --- | --- | --- |
+| `/wpp/`, `/wpp/conta/` e `/wpp/painel-assets/*` | Gramonta | Gramonta |
+| Conta, sessão, pagamentos e ativações sob `/wpp/conta/api` | Gramonta | `kozz-api` somente nas rotas de `routes.cjs` |
+| Assistente, painel do proprietário, Automate REST e WebSocket | Gramonta | Gramonta |
+| MCP do proprietário e de clientes, OAuth e `/.well-known/oauth-*` | Gramonta | Gramonta |
+
+O teste de proxy de `kozz-api` compõe `http-proxy-middleware` do API-Gateway
+com destinos simulados: valida o conjunto de rotas e remove o seletor para
+confirmar a volta de `/wpp/conta/api/session` ao destino legado. Não carrega
+as rotas privadas do servidor nem ensaia alterações no proxy/PM2 em produção.

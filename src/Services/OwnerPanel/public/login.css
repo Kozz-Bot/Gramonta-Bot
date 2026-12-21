@@ -1,0 +1,146 @@
+:root:has(.customer-entry) {
+	background: #17191b;
+}
+
+.customer-entry {
+	--entry-bg: #17191b;
+	--entry-field: #2a2c2f;
+	--entry-field-hover: #34373a;
+	--entry-text: #ebedef;
+	--entry-muted: #b2b5ba;
+	--entry-accent: #92b9a4;
+	--entry-accent-hover: #afd0bd;
+	--entry-accent-text: #192b22;
+	--entry-gutter: clamp(1.5rem, 5vw, 4rem);
+	color-scheme: dark;
+	color: var(--entry-text);
+	background: var(--entry-bg);
+	min-height: 100vh;
+	min-height: 100svh;
+	display: grid;
+	grid-template-rows: auto 1fr;
+}
+
+.customer-entry header {
+	border: 0;
+	padding: 1.6rem var(--entry-gutter);
+	width: 100%;
+	max-width: 90rem;
+	margin-inline: auto;
+}
+
+.customer-entry .brand {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 0.45rem;
+	color: var(--entry-text);
+	font-size: 1.55rem;
+	font-weight: 780;
+	letter-spacing: -0.075em;
+	line-height: 1;
+}
+
+.customer-entry .brand-connect {
+	display: inline;
+	color: var(--entry-accent);
+	font-size: 0.85rem;
+	font-weight: 570;
+	letter-spacing: -0.015em;
+}
+
+.customer-entry #toggle-access:hover {
+	text-decoration: underline;
+	text-underline-offset: 0.25em;
+}
+
+.customer-entry main {
+	width: min(calc(100% - var(--entry-gutter) * 2), 24.5rem);
+	margin: 0 auto;
+	align-self: center;
+	padding-block: 2rem 4rem;
+}
+
+.customer-entry h1 {
+	font-size: clamp(2rem, 6vw, 2.7rem);
+	font-weight: 700;
+	line-height: 1.06;
+	letter-spacing: -0.052em;
+	margin: 0 0 0.65rem;
+	text-wrap: balance;
+}
+
+.login-description {
+	color: var(--entry-muted);
+	margin: 0 0 2rem;
+}
+
+.customer-entry #access-form {
+	gap: 1.1rem;
+}
+
+.customer-entry #access-form label {
+	gap: 0.4rem;
+	font-size: 0.9rem;
+	font-weight: 600;
+}
+
+.customer-entry #access-form input {
+	border: 0;
+	border-radius: 0.65rem;
+	min-height: 3.25rem;
+	padding: 0.75rem 0.9rem;
+	background: var(--entry-field);
+	font-size: 1rem;
+	font-weight: 400;
+}
+
+.customer-entry #access-form input:hover,
+.customer-entry #access-form input:focus {
+	background: var(--entry-field-hover);
+}
+
+.customer-entry #access-form input::placeholder {
+	color: var(--entry-muted);
+	opacity: 0.8;
+}
+
+.customer-entry #access-submit {
+	border: 0;
+	border-radius: 0.65rem;
+	min-height: 3.25rem;
+	width: 100%;
+	margin-top: 0.25rem;
+	background: var(--entry-accent);
+	color: var(--entry-accent-text);
+	font-weight: 700;
+}
+
+.customer-entry #access-submit:hover:not(:disabled) {
+	background: var(--entry-accent-hover);
+}
+
+.customer-entry #toggle-access {
+	display: block;
+	margin: 0.65rem auto 0;
+	min-height: 2.75rem;
+	border: 0;
+	background: transparent;
+	color: var(--entry-accent);
+	font-size: 0.9rem;
+	text-align: center;
+}
+
+.customer-entry .muted,
+.customer-entry .status {
+	color: var(--entry-muted);
+	font-size: 0.9rem;
+}
+
+.customer-entry .status[data-error] {
+	color: #edb3ad;
+}
+
+.customer-entry :focus-visible {
+	outline: 2px solid var(--entry-accent);
+	outline-offset: 3px;
+}

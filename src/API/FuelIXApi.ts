@@ -165,6 +165,9 @@ export const speechVoices = [
 export type SpeechVoice = (typeof speechVoices)[number];
 
 const DEFAULT_SPEECH_VOICE: SpeechVoice = 'alloy';
+const legacySpeechVoices: readonly SpeechVoice[] = [
+	'alloy', 'ash', 'coral', 'echo', 'fable', 'onyx', 'nova', 'sage', 'shimmer',
+];
 
 const getImageBytes = async (media: Media): Promise<Buffer> => {
 	if (media.transportType === 'url') {
@@ -328,13 +331,17 @@ export default class FuelIXApi {
 		return toTranscriptionChannel(data.text?.trim() ?? '');
 	}
 
-	static normalizeSpeechVoice(voice: unknown): SpeechVoice {
-		return typeof voice === 'string' && speechVoices.includes(voice as SpeechVoice)
+	static speechVoicesForModel(model = process.env.SPEECH_MODEL ?? 'tts-1'): readonly SpeechVoice[] {
+		return model === 'tts-1' || model === 'tts-1-hd' ? legacySpeechVoices : speechVoices;
+	}
+
+	static normalizeSpeechVoice(voice: unknown, model?: string): SpeechVoice {
+		return typeof voice === 'string' && FuelIXApi.speechVoicesForModel(model).includes(voice as SpeechVoice)
 			? (voice as SpeechVoice)
 			: DEFAULT_SPEECH_VOICE;
 	}
 
-	static async createChatCompletion(payload: ChatCompletionPayload) {
+	static async createChatCompletion(payload: ChatCompletionPayload, timeoutMs?: number) {
 		const startedAt = Date.now();
 		const { metadata, ...requestPayload } = payload;
 		const requestMetadata = {
@@ -352,7 +359,8 @@ export default class FuelIXApi {
 					{
 						model: FuelIXApi.chatModel,
 						...requestPayload,
-					}
+					},
+					{ timeout: timeoutMs }
 				);
 
 				const message = response.data.choices[0].message;
@@ -698,6 +706,7 @@ export default class FuelIXApi {
 	) {
 		const startedAt = Date.now();
 		const model = process.env.SPEECH_MODEL ?? 'tts-1';
+		voice = FuelIXApi.normalizeSpeechVoice(voice, model);
 
 		try {
 			const { data } = await FuelIXApi.api.post<ArrayBuffer>(
@@ -709,6 +718,7 @@ export default class FuelIXApi {
 				},
 				{
 					responseType: 'arraybuffer',
+					timeout: 60_000,
 				}
 			);
 

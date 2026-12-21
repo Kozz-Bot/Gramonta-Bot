@@ -64,3 +64,34 @@
 		padding: 20px;
 	}
 }
+
+:root {
+	color-scheme: dark;
+	font: 1rem/1.5 system-ui, sans-serif;
+	color: #ebedef;
+	background: #17191b;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.mcp-connect {
+	background: #232629;
+	border: 1px solid #393d3e;
+	border-radius: 1rem;
+}
+.mcp-connect .button {
+	display: inline-block;
+	font: inherit;
+	padding: 0.5rem 0.85rem;
+	border: 1px solid #526059;
+	border-radius: 0.5rem;
+	background: transparent;
+	color: #ebedef;
+	text-decoration: none;
+	cursor: pointer;
+}
+.mcp-connect .button.primary { color: #192b22; background: #a6c1af; }
+.mcp-connect :is(input, textarea, select, pre) { color: inherit; background: #191b1c; }
+.mcp-connect :is(input, textarea, select) { border: 1px solid #526059; border-radius: 0.4rem; }
+.mcp-connect fieldset { border-color: #526059; }
+.mcp-connect .hint { color: #b2b5ba; }
+.mcp-connect :focus-visible { outline: 2px solid #a6c1af; outline-offset: 3px; }

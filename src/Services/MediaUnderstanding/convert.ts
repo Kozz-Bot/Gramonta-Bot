@@ -39,7 +39,7 @@ const acquire = async () => {
 		else active = false;
 	};
 };
-const mediaBytes = async (media: Media) => {
+export const mediaBytes = async (media: Media) => {
 	if (
 		!media?.data ||
 		(media.sizeInBytes || 0) > MAX_MEDIA_BYTES ||

@@ -1,6 +1,47 @@
-import { createModule, createStateMachine } from 'kozz-module-maker';
+import { createMethod, createModule, createStateMachine } from 'kozz-module-maker';
+import type { MessageObj } from 'kozz-module-maker/dist/Message';
 
-export const createAntiTag = () => {
+const startTenantAntiTag = (boundary: string) => {
+	let enabled = false;
+	const setMode = (value: boolean) => (requester: MessageObj) => {
+		if (!requester.message.fromHostAccount)
+			return requester.reply('Apenas a conta conectada pode controlar o anti-tag.');
+		enabled = value;
+		return requester.reply(enabled ? 'Anti-tag ativado.' : 'Anti-tag desativado.');
+	};
+	const help = () => 'Use !antitag para ativar e !antitag cancel para desativar.';
+	return createModule({
+		name: 'antitag',
+		address: `${process.env.GATEWAY_URL}`,
+		customSocketPath: process.env.SOCKET_PATH,
+		commands: {
+			boundariesToHandle: [boundary],
+			methods: {
+				...createMethod('default', setMode(true)),
+				...createMethod('cancel', setMode(false)),
+				...createMethod('help', requester => requester.reply(help())),
+			},
+		},
+		proxy: {
+			source: `${boundary}/*`,
+			onMessage: (requester: MessageObj) => {
+				const message = requester.message;
+				if (
+					enabled &&
+					!message.fromHostAccount &&
+					(message.taggedContacts?.some(contact => contact.isHostAccount) ||
+						message.quotedMessage?.contact?.isHostAccount)
+				)
+					return requester.reply(
+						'O anti-tag está ativo. Se precisar falar comigo, chame no privado.'
+					);
+			},
+		},
+	}).resources.upsertResource('help', help);
+};
+
+export const createAntiTag = (boundary?: string) => {
+	if (boundary) return startTenantAntiTag(boundary);
 	const instance = createModule({
 		name: 'anti-tag',
 		address: `${process.env.GATEWAY_URL}`,

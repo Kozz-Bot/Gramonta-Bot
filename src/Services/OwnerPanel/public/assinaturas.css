@@ -1,0 +1,145 @@
+:root {
+	color-scheme: light;
+	font:
+		16px/1.5 system-ui,
+		sans-serif;
+	color: #17251c;
+	background: #edf1ea;
+}
+
+* {
+	box-sizing: border-box;
+}
+body {
+	margin: 0;
+}
+[hidden] {
+	display: none !important;
+}
+a {
+	color: #24553a;
+}
+header {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 1rem;
+	border-bottom: 1px solid #cbd5c7;
+	padding: 0.9rem clamp(1rem, 6vw, 5rem);
+}
+.brand {
+	font-size: 1.45rem;
+	font-weight: 750;
+	text-decoration: none;
+}
+main {
+	width: min(100% - 2rem, 42rem);
+	margin: 3rem auto;
+}
+h1 {
+	font-size: clamp(1.75rem, 5vw, 2.8rem);
+	line-height: 1.14;
+	margin: 0 0 1rem;
+}
+h2 {
+	font-size: 1.25rem;
+	margin: 0 0 0.6rem;
+}
+.card {
+	background: #fff;
+	border: 1px solid #cbd5c7;
+	border-radius: 1rem;
+	margin: 1rem 0;
+	padding: clamp(1rem, 5vw, 2rem);
+}
+.row {
+	display: flex;
+	align-items: start;
+	justify-content: space-between;
+	gap: 1rem;
+}
+form {
+	display: grid;
+	gap: 0.8rem;
+}
+label {
+	display: grid;
+	gap: 0.35rem;
+	font-weight: 600;
+}
+input:not([type='checkbox'], [type='radio']) {
+	width: 100%;
+	min-height: 2.8rem;
+	border: 1px solid #a5b4a0;
+	border-radius: 0.45rem;
+	padding: 0.5rem 0.7rem;
+	color: inherit;
+	background: #fff;
+}
+button,
+input {
+	font: inherit;
+}
+button,
+.button {
+	justify-self: start;
+	display: inline-block;
+	border: 1px solid #24553a;
+	border-radius: 0.45rem;
+	background: #24553a;
+	color: #fff;
+	padding: 0.6rem 0.9rem;
+	text-decoration: none;
+	font-weight: 650;
+	cursor: pointer;
+}
+button.secondary {
+	background: transparent;
+	color: #24553a;
+}
+#toggle-access,
+#refresh {
+	margin-top: 0.8rem;
+}
+button:disabled {
+	opacity: 0.62;
+	cursor: wait;
+}
+.muted,
+.status {
+	color: #425a48;
+}
+.muted,
+.status:empty {
+	margin: 0;
+}
+.status[data-error] {
+	color: #8b2420;
+}
+.state {
+	background: #edf1ea;
+	padding: 0.65rem 0.8rem;
+	border-radius: 0.45rem;
+}
+fieldset {
+	min-width: 0;
+	border: 1px solid #a5b4a0;
+	border-radius: 0.45rem;
+}
+.option {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.5rem;
+	overflow-wrap: anywhere;
+}
+.option input {
+	margin-top: 0.4rem;
+}
+#requests {
+	display: grid;
+	gap: 0.55rem;
+}
+:focus-visible {
+	outline: 3px solid #557744;
+	outline-offset: 3px;
+}

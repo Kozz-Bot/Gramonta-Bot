@@ -1,3 +1,4 @@
+import { mediaTool, prepareMedia } from './media';
 import type { MessageObj } from 'kozz-module-maker/dist/Message';
 import {
 	agentStore,
@@ -11,6 +12,7 @@ import {
 	approvalQueue,
 	bindAgentOrigin,
 	ownerBoundary,
+	verifyOwnerPhone,
 	assertAgentTool,
 	auditOwnerAction,
 } from '../OwnerAI/control';
@@ -26,6 +28,7 @@ type Action = {
 	expiresAt: number;
 	requester: MessageObj;
 	image?: string;
+	media?: ReturnType<typeof prepareMedia>;
 	result?: unknown;
 };
 const actions = new Map<string, Action>();
@@ -34,6 +37,7 @@ const policyUpdates = new Set<string>();
 const liveOperations = new Set<string>();
 const writes = [
 	'owner_send_message',
+	'owner_send_media',
 	'owner_set_group_subject',
 	'owner_set_group_picture',
 	'owner_execute_command',
@@ -124,7 +128,8 @@ export const agentRequester = (
 };
 export const checkAgent = async (a: Agent) => {
 	if (!agentStore.agent(a.id)) throw new Error('Agente revogado.');
-	await ownerBoundary(agentRequester(a).requester, 'authorize');
+	if (!(await verifyOwnerPhone(agentRequester(a).requester)))
+		throw new Error('Conta proprietária não confirmada.');
 };
 const statusSchema = {
 	type: 'object',
@@ -133,7 +138,7 @@ const statusSchema = {
 	additionalProperties: false,
 };
 export const agentTools = (a: Agent) => [
-	...ownerTools
+	...[...ownerTools, mediaTool]
 		.filter(
 			t =>
 				t.type === 'function' &&
@@ -146,6 +151,7 @@ export const agentTools = (a: Agent) => [
 			const mutating = writes.includes(fn.name),
 				automatic = a.approvalMode === 'automatic';
 			const descriptions: Record<string, string> = {
+				owner_send_media: mediaTool.function.description,
 				owner_send_message:
 					'Enviar uma mensagem de texto de até 4000 caracteres para um contato ou grupo pesquisado.',
 				owner_set_group_subject:
@@ -346,13 +352,14 @@ export const runAgentTool = async (
 					expiresAt: pending.expiresAt,
 					requester,
 					image: image(),
+					media: name === 'owner_send_media' ? prepareMedia(toolArgs) : undefined,
 				});
 			return {
 				status: 'pending_approval',
 				actionId: pending.id,
 				expiresAt: pending.expiresAt,
 				preview: pending.preview,
-				approvalUrl: `${a.origin}/wpp/`,
+				approvalUrl: `${a.origin}/wpp/conta/atividade/?aba=agentes`,
 				retryAutomatically: false,
 			};
 		}
@@ -470,6 +477,7 @@ export const listAgentActions = () => {
 							agentId: agent.id,
 							agentName: agent.name,
 							imageBase64: action.image,
+							media: action.media,
 						},
 					]
 				: [];
@@ -501,6 +509,7 @@ export const decideAgentAction = async (id: string, accept: boolean) => {
 			action.status = 'expired_or_unknown';
 			throw new Error('Prévia vencida ou consumida.');
 		}
+		delete action.media;
 		action.result = result.result;
 		if (accept) action.status = 'completed';
 		return { status: action.status, result: action.result };

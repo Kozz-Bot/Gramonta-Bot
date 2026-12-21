@@ -4,6 +4,7 @@ dotenv.config({
 });
 
 import { startOwnerPanel } from './Services/OwnerPanel/server';
+import { registerAutomatedModule } from './Services/Automate/runtime';
 import { registerOwnerAiModule } from './Services/OwnerAI/modules';
 
 import * as handleStarters from './Handlers/';
@@ -29,6 +30,7 @@ Object.values({ ...handleStarters, ...proxyStarters }).forEach(starter => {
 			module.use(useBans);
 			module.use(useGroupCommands);
 			module.use(useMute);
+			registerAutomatedModule(module);
 			registerOwnerAiModule(module);
 		}
 	}, delay);

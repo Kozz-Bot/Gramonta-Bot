@@ -1,12 +1,15 @@
 import path from 'node:path';
 import { createModule } from 'kozz-module-maker';
-import { statusProviders, statusSchedule } from './config';
+import { createStatusProviders, statusProviders, statusSchedule } from './config';
 import { createStatusRunner, validateSlots } from './scheduler';
 import { createStatusStore } from './store';
 import { groupDestinations, periodicGroups } from './groups';
 
-export const startPeriodicStatus = () => {
-	validateSlots(statusSchedule, statusProviders);
+export const startPeriodicStatus = (boundary = 'kozz-zapo', groupsOnly = false) => {
+	const providers = groupsOnly
+		? createStatusProviders(path.resolve('media/saved/periodic'))
+		: statusProviders;
+	validateSlots(statusSchedule, providers);
 	if (!statusSchedule.length) {
 		console.info('[PeriodicStatus] Agenda vazia; nenhum envio agendado.');
 		return;
@@ -25,7 +28,7 @@ export const startPeriodicStatus = () => {
 				replyEvent = `reply_resource/${data.request.id}`;
 		};
 		module.socket.onAnyOutgoing(capture);
-		const request = module.ask.boundary('kozz-zapo', resource, payload);
+		const request = module.ask.boundary(boundary, resource, payload);
 		module.socket.offAnyOutgoing(capture);
 		let timeout: ReturnType<typeof setTimeout> | undefined;
 		const timeoutMs = resource === 'publish_periodic_post' ? 330_000 : 45_000;
@@ -50,19 +53,20 @@ export const startPeriodicStatus = () => {
 		getSlots: () => {
 			try {
 				const groups = groupDestinations(periodicGroups.load());
+				if (groupsOnly && !groups.length) return [];
 				return statusSchedule.map(slot => ({
 					...slot,
-					destinations: [...slot.destinations, ...groups],
+					destinations: groupsOnly ? groups : [...slot.destinations, ...groups],
 				}));
 			} catch {
 				console.warn(
 					'[PeriodicStatus] Configuração de grupos inválida; envios para grupos bloqueados.'
 				);
-				return statusSchedule;
+				return groupsOnly ? [] : statusSchedule;
 			}
 		},
 		allowed: destination => {
-			if (destination.kind === 'status') return true;
+			if (destination.kind === 'status') return !groupsOnly;
 			try {
 				return groupDestinations(periodicGroups.load()).some(
 					d => d.kind === 'group' && d.chatId === destination.chatId
@@ -71,7 +75,7 @@ export const startPeriodicStatus = () => {
 				return false;
 			}
 		},
-		providers: statusProviders,
+		providers,
 		store: createStatusStore(path.resolve('.runtime/periodic-status')),
 		ready: async () => {
 			if (!module.socket.connected) return false;

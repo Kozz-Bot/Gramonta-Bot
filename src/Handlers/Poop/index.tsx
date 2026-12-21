@@ -1,4 +1,5 @@
 import { createMethod, createModule } from 'kozz-module-maker';
+import { tagMember } from 'kozz-module-maker/dist/InlineCommands';
 import { useJsonDB } from 'src/Utils/StaticJsonDb';
 import { randomUUID } from 'crypto';
 import { MonthlyRanking, RankingMessage, Total } from './messages';
@@ -14,10 +15,16 @@ export type Poop = {
 
 const poopDB = useJsonDB<Poop, 'poops'>('poops', './src/Handlers/Poop/poopDB.json');
 
+const groupStore = (chatId: string) => {
+	if (!process.env.KOZZ_TENANT_ID)
+		return chatId === __POOP_GROUP_ID__ ? poopDB : null;
+	if (!/^\d+(?:-\d+)?@g\.us$/.test(chatId)) return null;
+	return useJsonDB<Poop, 'poops'>('poops', `.runtime/poop/${chatId}.json`);
+};
+
 const defaultMethod = createMethod('default', requester => {
-	if (requester.message.chatId !== __POOP_GROUP_ID__) {
-		return;
-	}
+	const poopDB = groupStore(requester.message.chatId);
+	if (!poopDB) return;
 
 	poopDB.addEntity({
 		id: randomUUID(),
@@ -29,9 +36,8 @@ const defaultMethod = createMethod('default', requester => {
 });
 
 const total = createMethod('total', requester => {
-	if (requester.message.chatId !== __POOP_GROUP_ID__) {
-		return;
-	}
+	const poopDB = groupStore(requester.message.chatId);
+	if (!poopDB) return;
 
 	const poops = poopDB
 		.getAllEntities()
@@ -45,9 +51,8 @@ const total = createMethod('total', requester => {
 });
 
 const history = createMethod('history', requester => {
-	if (requester.message.chatId !== __POOP_GROUP_ID__) {
-		return;
-	}
+	const poopDB = groupStore(requester.message.chatId);
+	if (!poopDB) return;
 
 	const poops = poopDB
 		.getAllEntities()
@@ -70,9 +75,8 @@ const history = createMethod('history', requester => {
 });
 
 const ranking = createMethod('ranking', async requester => {
-	if (requester.message.chatId !== __POOP_GROUP_ID__) {
-		return;
-	}
+	const poopDB = groupStore(requester.message.chatId);
+	if (!poopDB) return;
 
 	const ranking: Record<string, number> = {};
 
@@ -87,14 +91,17 @@ const ranking = createMethod('ranking', async requester => {
 			.sort((a, b) => b[1] - a[1])
 			.map(async ([id, count]) => {
 				const contactInfo = await requester.ask.boundary(
-					'kozz-baileys',
+					requester.message.boundaryId,
 					'contact_info',
 					{ id }
 				);
 				const publicName =
 					(contactInfo.response as ContactPayload | null)?.publicName || id;
 
-				return [publicName, count] as [string, number];
+				return [process.env.KOZZ_TENANT_ID ? tagMember(id) : publicName, count] as [
+					string,
+					number,
+				];
 			})
 	);
 
@@ -102,9 +109,8 @@ const ranking = createMethod('ranking', async requester => {
 });
 
 const monthly = createMethod('monthly', async requester => {
-	if (requester.message.chatId !== __POOP_GROUP_ID__) {
-		return;
-	}
+	const poopDB = groupStore(requester.message.chatId);
+	if (!poopDB) return;
 
 	const ranking: Record<string, number> = {};
 
@@ -125,14 +131,17 @@ const monthly = createMethod('monthly', async requester => {
 			.sort((a, b) => b[1] - a[1])
 			.map(async ([id, count]) => {
 				const contactInfo = await requester.ask.boundary(
-					'kozz-baileys',
+					requester.message.boundaryId,
 					'contact_info',
 					{ id }
 				);
 				const publicName =
 					(contactInfo.response as ContactPayload | null)?.publicName || id;
 
-				return [publicName, count] as [string, number];
+				return [process.env.KOZZ_TENANT_ID ? tagMember(id) : publicName, count] as [
+					string,
+					number,
+				];
 			})
 	);
 

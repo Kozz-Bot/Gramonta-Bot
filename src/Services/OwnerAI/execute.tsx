@@ -1,3 +1,4 @@
+import { prepareMedia } from '../OwnerMCP/media';
 import { Line } from 'kozz-module-maker';
 import type { MessageObj } from 'kozz-module-maker/dist/Message';
 import type { Command } from 'kozz-types';
@@ -212,6 +213,27 @@ export const executeOwnerTool = async (r: MessageObj, name: string, args: Args) 
 			terminal: false as const,
 			content: JSON.stringify(periodicGroups.load()),
 		};
+	if (name === 'owner_send_media') {
+		if (!isAgentRequester(r)) throw new Error('Envio de mídia disponível pelo MCP.');
+		const target = await findTarget(r, text(args.chatId, 100));
+		const media = prepareMedia(args);
+		const { mediaBase64, size, sha256, ...metadata } = media;
+		return prepare(
+			r,
+			name,
+			target.id,
+			{ ...metadata, size, sha256 },
+			`Enviar arquivo para ${target.name} (${target.id}):\n${media.fileName} (${media.mimeType}, ${size} bytes)\n${media.asVoiceNote ? 'Como mensagem de voz (OGG/Opus).\n' : ''}${media.caption}\nSHA-256: ${sha256}`,
+			async confirmed => {
+				await findTarget(confirmed, target.id);
+				return ownerBoundary(confirmed, 'send_media', {
+					chatId: target.id,
+					...metadata,
+					mediaBase64,
+				});
+			}
+		);
+	}
 	if (name === 'owner_send_message') {
 		const target = await findTarget(r, text(args.chatId, 100));
 		const body = text(args.body);

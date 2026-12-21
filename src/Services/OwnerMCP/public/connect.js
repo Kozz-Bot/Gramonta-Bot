@@ -2,7 +2,7 @@
 const $ = s => document.querySelector(s);
 const labels = {
 	'whatsapp.read': 'Buscar conversas e ler histórico local',
-	'whatsapp.send': 'Preparar envio de mensagens',
+	'whatsapp.send': 'Preparar envio de mensagens e mídias',
 	'whatsapp.commands': 'Consultar e executar os métodos de módulos selecionados',
 	'whatsapp.groups': 'Preparar alteração de nome e foto de grupos',
 	'whatsapp.automations': 'Consultar e alterar posts periódicos',

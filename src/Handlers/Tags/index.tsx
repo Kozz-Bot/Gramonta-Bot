@@ -67,7 +67,7 @@ const isMentioningHost = (message: MessageReceived) => {
 
 	const repliedToHost =
 		message.quotedMessage?.fromHostAccount ||
-		message.quotedMessage?.contact.isHostAccount;
+		message.quotedMessage?.contact?.isHostAccount;
 	const taggedHost = message.taggedContacts.some(contact => contact.isHostAccount);
 
 	return {
@@ -200,7 +200,7 @@ const onMessage = async (requester: MessageObj) => {
 		messageId: message.id,
 		chatId,
 		chatName: silencedChat.chatName,
-		authorName: message.contact.publicName || message.from,
+		authorName: message.contact?.publicName || message.from,
 		authorId: message.from,
 		body: getMessageBody(message),
 		messageType: message.messageType,
@@ -217,7 +217,7 @@ const onMessage = async (requester: MessageObj) => {
 	}
 };
 
-export const startTagsHandler = () => {
+export const startTagsHandler = (boundary = 'kozz-zapo') => {
 	const instance = createModule({
 		commands: {
 			boundariesToHandle: ['*'],
@@ -231,7 +231,7 @@ export const startTagsHandler = () => {
 		address: `${process.env.GATEWAY_URL}`,
 		customSocketPath: process.env.SOCKET_PATH,
 		proxy: {
-			source: 'kozz-baileys/*',
+			source: `${boundary}/*`,
 			onMessage,
 		},
 	}).resources.upsertResource('help', () => <Help />);

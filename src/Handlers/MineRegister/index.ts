@@ -2,17 +2,16 @@ import { createMethod, createModule } from 'kozz-module-maker';
 import { registerPlayer } from 'src/API/MineRegister';
 
 const register = createMethod('register', async requester => {
-	const username = requester.rawCommand?.immediateArg;
+	const username = /^[!\/]mine\s+register\s+([a-z0-9_]{3,16})\s*$/i.exec(
+		requester.message.body || ''
+	)?.[1];
 	if (!username) {
 		return requester.reply(
-			'Por favor forneça seu username. Exemplo: `!mine steve156`'
+			'Informe seu nome no Minecraft. Exemplo: `!mine register steve156`'
 		);
 	}
 
-	const actualUsername = requester.message.body.split(' ')[2];
-	console.log(username, actualUsername);
-
-	const { message, success } = await registerPlayer(actualUsername);
+	const { message, success } = await registerPlayer(username);
 
 	return requester.reply(`${success ? 'Sucesso!' : 'Erro:'} ${message}`);
 });

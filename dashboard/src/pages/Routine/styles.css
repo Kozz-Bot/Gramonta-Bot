@@ -1,0 +1,43 @@
+.ai-routine form,
+.ai-routine fieldset,
+.ai-routine label:not(fieldset label) {
+	display: grid;
+	gap: 0.65rem;
+	min-width: 0;
+}
+.ai-routine .routine-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.8rem;
+}
+.ai-routine textarea,
+.ai-routine select,
+.ai-routine input:not([type='checkbox']) {
+	font: inherit;
+	max-width: 100%;
+	padding: 0.6rem;
+	border: 1px solid #8994a7;
+	border-radius: 0.5rem;
+	color: inherit;
+	background: transparent;
+}
+.ai-routine fieldset {
+	padding: 1rem;
+	border: 1px solid #8994a7;
+	border-radius: 0.6rem;
+}
+.ai-routine pre {
+	font: inherit;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.ai-routine summary,
+.ai-routine a {
+	cursor: pointer;
+	padding: 0.6rem 0;
+	overflow-wrap: anywhere;
+}
+.ai-routine a {
+	display: block;
+	text-decoration: underline;
+}

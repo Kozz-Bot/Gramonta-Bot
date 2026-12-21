@@ -10,23 +10,20 @@ after(() => {
 	process.chdir(originalCwd);
 	fs.rmSync(testRoot, { recursive: true, force: true });
 });
-const SESSION_MS = 30 * 86400000;
+const { createHmac } = require("node:crypto");
+const TEST_PHONE = '+12025550197';
+process.env.WPP_OWNER_PHONE = TEST_PHONE;
 const delegation = (now = Date.now()) => ({
 	token: require('node:crypto').randomBytes(32).toString('hex'),
-	expiresAt: now + SESSION_MS,
+	expiresAt: now + 5 * 60_000,
 });
-const {
-	createPanelAuth,
-	panelAuth,
-	approvePanelBrowser,
-} = require('../dist/Services/OwnerPanel/auth');
 const { createOwnerPanelApp } = require('../dist/Services/OwnerPanel/server');
+const { configureOwnerAccount, writeOwnerBoundaryKey } = require('./fixtures/owner-account.cjs');
 const {
 	ownerOrigin,
 	bindPanelOrigin,
 	approvalQueue,
 } = require('../dist/Services/OwnerAI/control');
-const { registerOwnerAiModule } = require('../dist/Services/OwnerAI/modules');
 const { periodicGroups } = require('../dist/Services/PeriodicStatus/groups');
 const autoStore = require('../dist/Services/AutoTramonta/store');
 const observability = require('../dist/API/AiObservability');
@@ -49,44 +46,17 @@ const source = (overrides = {}) => ({
 	rawCommand: { query: 'painel EXAMPLE' },
 	reply: () => {},
 	ask: {
-		boundary: async (_id, operation) => ({
+		boundary: async (_id, operation, args) => ({
 			response:
-				operation === 'owner_ai_create_session'
+				operation === 'owner_ai_create_account_session'
 					? { authorized: true, ...delegation() }
-					: { authorized: true, revoked: true },
+					: {
+							authorized: true,
+							ownerPhoneVerified: args?.expectedOwnerPhone === TEST_PHONE,
+							revoked: true,
+						},
 		}),
 	},
-});
-
-test('browser grants require matching origin and browser secret, rotate tokens, expire and revoke', () => {
-	let now = Date.now();
-	const auth = createPanelAuth(() => now),
-		origin = 'https://panel.example';
-	const challenge = auth.challenge(origin);
-	assert.equal(auth.claim('unknown', origin), undefined);
-	assert.equal(auth.claim(challenge.token, origin), undefined);
-	assert.equal(
-		auth.approve(challenge.code, source(), delegation(now)).origin,
-		origin
-	);
-	assert.equal(auth.approve(challenge.code, source(), delegation(now)), undefined);
-	assert.equal(auth.claim(challenge.token, 'https://evil.example'), undefined);
-	const grant = auth.claim(challenge.token, origin);
-	assert.ok(grant.token !== challenge.token);
-	assert.ok(grant.session.csrf !== grant.token);
-	assert.equal(auth.claim(challenge.token, origin), undefined);
-	assert.equal(auth.get(grant.token, 'https://evil.example'), undefined);
-	assert.equal(auth.get(grant.token, origin), grant.session);
-	now += SESSION_MS + 1;
-	assert.equal(auth.get(grant.token, origin), undefined);
-	const expiring = auth.challenge(origin);
-	now += 5 * 60000 + 1;
-	assert.equal(auth.approve(expiring.code, source()), undefined);
-	const next = auth.challenge(origin);
-	auth.approve(next.code, source({ timestamp: now }), delegation(now));
-	const revoked = auth.claim(next.token, origin);
-	auth.revoke(revoked.token);
-	assert.equal(auth.get(revoked.token, origin), undefined);
 });
 
 test('web approval origin cannot reuse a WhatsApp or different browser pending action', async () => {
@@ -116,32 +86,6 @@ test('web approval origin cannot reuse a WhatsApp or different browser pending a
 	);
 });
 
-test('browser authorization refuses members, groups and unrelated boundaries before creating a session', async t => {
-	const original = autoStore.createAutoStore;
-	autoStore.createAutoStore = () => ({ load: () => ({ ownerIds: [SELF] }) });
-	t.after(() => {
-		autoStore.createAutoStore = original;
-	});
-	for (const patch of [
-		{ fromHostAccount: false },
-		{ chatId: '123@g.us' },
-		{ boundaryName: 'ai-test-zapo' },
-	]) {
-		const challenge = panelAuth.challenge('https://panel.example');
-		await approvePanelBrowser(challenge.code, source(patch));
-		assert.equal(
-			panelAuth.claim(challenge.token, 'https://panel.example'),
-			undefined
-		);
-	}
-	const challenge = panelAuth.challenge('https://panel.example');
-	assert.match(
-		await approvePanelBrowser(challenge.code, source()),
-		/Navegador autorizado/
-	);
-	assert.ok(panelAuth.claim(challenge.token, 'https://panel.example'));
-});
-
 test('panel HTTP flow protects data, cookies, CSRF, previews, browser isolation, repeat clicks and logout', async t => {
 	const oldStore = autoStore.createAutoStore,
 		oldLoad = periodicGroups.load,
@@ -156,7 +100,9 @@ test('panel HTTP flow protects data, cookies, CSRF, previews, browser isolation,
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-panel-http-')),
 		cwd = process.cwd();
 	process.chdir(dir);
-	const app = createOwnerPanelApp(),
+	const key = writeOwnerBoundaryKey();
+	const phone = source();
+	const app = createOwnerPanelApp(undefined, message => ({ ...phone, message })),
 		server = app.listen(0, '127.0.0.1');
 	await new Promise(resolve => server.once('listening', resolve));
 	t.after(async () => {
@@ -178,6 +124,7 @@ test('panel HTTP flow protects data, cookies, CSRF, previews, browser isolation,
 		requestOrigin = origin
 	) =>
 		fetch(base + route, {
+			redirect: 'manual',
 			method: body === undefined ? 'GET' : 'POST',
 			headers: {
 				Cookie: cookie,
@@ -193,10 +140,13 @@ test('panel HTTP flow protects data, cookies, CSRF, previews, browser isolation,
 		(await request('/api/search', { query: 'João', kind: 'contact' })).status,
 		401
 	);
-	assert.equal(
-		(await request('/api/pair', {}, '', '', 'https://evil.example')).status,
-		403
-	);
+	const credentials = {
+		email: 'owner@example.invalid', password: 'synthetic owner password',
+	};
+	const registration = await request('/conta/api/register', credentials);
+	assert.equal(registration.status, 201);
+	const accountCookie = registration.headers.get('set-cookie').split(';')[0];
+	configureOwnerAccount(accountCookie);
 	const publicPage = await request('/');
 	assert.equal(publicPage.status, 200);
 	assert.match(
@@ -206,41 +156,58 @@ test('panel HTTP flow protects data, cookies, CSRF, previews, browser isolation,
 	assert.match(publicPage.headers.get('cache-control'), /no-store/);
 	assert.ok(!(await publicPage.text()).includes('live-phone-id'));
 	let sends = 0;
-	const phone = source();
-	phone.ask.boundary = async (_id, op, args) => ({
-		response:
-			op === 'owner_ai_create_session'
-				? { authorized: true, ...delegation() }
-				: op === 'owner_ai_authorize'
-					? { authorized: true }
-					: op === 'owner_ai_search'
-						? { matches: [{ id: args.query, name: 'Contato' }] }
-						: op === 'owner_ai_send'
-							? (sends++, { submitted: true })
-							: [],
-	});
-	const login = async () => {
-		const pairResponse = await request('/api/pair', {}),
-			pair = await pairResponse.json();
-		const challengeCookie = pairResponse.headers.get('set-cookie');
-		assert.match(challengeCookie, /HttpOnly/);
-		assert.match(challengeCookie, /Secure/);
-		assert.match(challengeCookie, /SameSite=Strict/);
-		assert.match(challengeCookie, /Path=\/wpp\//);
-		await approvePanelBrowser(pair.code, phone);
-		const claim = await request(
-			'/api/auth',
-			undefined,
-			challengeCookie.split(';')[0]
-		);
-		const auth = await claim.json();
-		assert.equal(auth.authenticated, true);
-		const sessionCookie = claim.headers.get('set-cookie').split(';')[0];
-		assert.ok(!JSON.stringify(auth).includes(sessionCookie.split('=')[1]));
-		return { cookie: sessionCookie, csrf: auth.csrf, pair };
+	let issued = 0;
+	let connectedPhone = '+12025550198';
+	const tokens = new Set();
+	phone.ask.boundary = async (_id, op, args) => {
+		if (op === 'owner_ai_create_account_session') {
+			assert.equal(args.phone, TEST_PHONE);
+			assert.equal(args.signature, createHmac('sha256', key)
+				.update(['kozz-owner-panel/v1', args.phone, args.issuedAt, args.nonce].join('\n'))
+				.digest('hex'));
+			if (args.phone !== connectedPhone) return { response: { authorized: false } };
+			const grant = delegation();
+			tokens.add(grant.token);
+			issued++;
+			return { response: { authorized: true, ...grant } };
+		}
+		assert.ok(tokens.has(args.ownerSessionToken));
+		if (op === 'owner_ai_search') return { response: { matches: [{ id: args.query, name: 'Contato' }] } };
+		if (op === 'owner_ai_send') {
+			sends++;
+			return { response: { submitted: true } };
+		}
+		return { response: { authorized: true, revoked: true } };
 	};
-	const browser = await login(),
-		second = await login();
+	const login = async () => {
+		const response = await request('/conta/api/login', credentials);
+		assert.equal(response.status, 200);
+		const header = response.headers.get('set-cookie');
+		assert.match(header, /HttpOnly/);
+		assert.match(header, /Secure/);
+		assert.match(header, /SameSite=Strict/);
+		const cookie = header.split(';')[0];
+		const auth = await (await request('/api/auth', undefined, cookie)).json();
+		assert.equal(auth.authenticated, true);
+		assert.notEqual(auth.csrf, cookie.split('=')[1]);
+		return { cookie, csrf: auth.csrf };
+	};
+	const browser = await login(), second = await login();
+	const oldOwner = await request('/proprietario/', undefined, browser.cookie);
+	assert.equal(oldOwner.status, 303);
+	assert.equal(oldOwner.headers.get('location'), '/wpp/conta/?modo=proprietario');
+	const oldManagement = await request('/gestao/', undefined, browser.cookie);
+	assert.equal(oldManagement.status, 303);
+	assert.equal(oldManagement.headers.get('location'), '/wpp/conta/gestao/');
+	assert.match(await (await request('/conta/gestao/', undefined, browser.cookie)).text(), /id="root"/);
+	for (const asset of ['/app.js', '/styles.css', '/assinaturas.js'])
+		assert.equal((await request(asset)).status, 404);
+	assert.equal((await request('/api/state', undefined, browser.cookie)).status, 200);
+	assert.equal((await request('/api/pair', {}, browser.cookie, browser.csrf)).status, 404);
+	assert.equal(issued, 0);
+	assert.equal((await request('/api/search', { query: 'João' }, browser.cookie, browser.csrf)).status, 400);
+	connectedPhone = TEST_PHONE;
+
 	assert.equal(
 		(
 			await request(
@@ -307,8 +274,7 @@ test('panel HTTP flow protects data, cookies, CSRF, previews, browser isolation,
 	setPanelAiRunner(async (r, history) => {
 		assert.equal(history.length, 0);
 		assert.notEqual(r.message.body, phone.message.body);
-		assert.ok(!r.message.body.includes(browser.pair.code));
-		assert.equal(r.message.id, phone.message.id);
+		assert.match(r.message.id, /^web:[a-f0-9]{64}$/);
 		r.reply('Resposta no painel');
 	});
 	const chat = await request(
@@ -389,7 +355,7 @@ test('web AI uses the same owner tools without sending login codes or unsupporte
 		return { response: { authorized: true } };
 	};
 	const { requester, output } = createPanelRequester(
-		{ requester: phone, id: 'test-web-session' },
+		{ requester: () => phone, id: 'test-web-session', boundaryToken: async () => delegation().token },
 		'Qual é o próximo passo?',
 		() => true
 	);
@@ -417,111 +383,4 @@ test('web AI uses the same owner tools without sending login codes or unsupporte
 	};
 	await runPanelAi(requester, []);
 	assert.equal(output[0], 'Tudo pronto.');
-});
-
-test('sessions survive restart for 30 fixed days, restore the live gateway transport and revoke durably', async t => {
-	const { createPanelRequester } = require('../dist/Services/OwnerPanel/server');
-	const { ownerBoundary } = require('../dist/Services/OwnerAI/control');
-	const { ownerAiSocket } = require('../dist/Services/OwnerAI/modules');
-	const { EventEmitter } = require('node:events');
-	const previousSocket = ownerAiSocket(),
-		directory = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-panel-persist-'));
-	t.after(() => {
-		registerOwnerAiModule({
-			name: 'ai',
-			socket: previousSocket,
-			commandMethods: {},
-		});
-		fs.rmSync(directory, { recursive: true, force: true });
-	});
-	let now = Date.now(),
-		asks = 0;
-	const options = { directory: () => directory };
-	const first = createPanelAuth(() => now, options),
-		origin = 'https://panel.example';
-	const challenge = first.challenge(origin),
-		grant = delegation(now),
-		phone = source({ body: '!ai painel ABCDEF123456' });
-	first.approve(challenge.code, phone, grant);
-	const login = first.claim(challenge.token, origin);
-	login.session.history.push({ role: 'user', content: 'private conversation text' });
-	const file = path.join(directory, 'sessions.json'),
-		stored = fs.readFileSync(file, 'utf8');
-	assert.ok(!stored.includes(login.token));
-	assert.ok(!stored.includes('ABCDEF123456'));
-	assert.ok(!stored.includes('private conversation text'));
-	assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-	assert.equal(fs.statSync(directory).mode & 0o777, 0o700);
-	now += 20 * 60000;
-	const restarted = createPanelAuth(() => now, options),
-		restored = restarted.get(login.token, origin);
-	assert.ok(restored);
-	assert.equal(restored.expiresAt, login.session.expiresAt);
-	assert.equal(restored.history.length, 0);
-	const socket = new EventEmitter();
-	socket.connected = true;
-	const outgoing = new Set();
-	socket.onAnyOutgoing = fn => outgoing.add(fn);
-	socket.offAnyOutgoing = fn => outgoing.delete(fn);
-	const originalEmit = socket.emit.bind(socket);
-	socket.emit = (event, payload) => {
-		outgoing.forEach(fn => fn(event, payload));
-		if (event === 'ask_resource') {
-			asks++;
-			assert.equal(payload.responder.id, 'kozz-zapo');
-			assert.equal(payload.request.data.ownerSessionToken, grant.token);
-			process.nextTick(() =>
-				originalEmit('reply_resource/' + payload.request.id, {
-					response: { authorized: true },
-				})
-			);
-			return true;
-		}
-		return originalEmit(event, payload);
-	};
-	registerOwnerAiModule({ name: 'ai', socket, commandMethods: {} });
-	const { requester } = createPanelRequester(
-		restored,
-		'web request after restart',
-		() => restarted.isActive(restored.id)
-	);
-	assert.equal(requester.message.id, phone.message.id);
-	assert.equal(
-		(await ownerBoundary(requester, 'authorize', { ownerSessionToken: 'forged' }))
-			.authorized,
-		true
-	);
-	assert.equal(asks, 1);
-	now = login.session.expiresAt - 1;
-	assert.equal(
-		restarted.get(login.token, origin).expiresAt,
-		login.session.expiresAt
-	);
-	restarted.revoke(login.token);
-	await assert.rejects(ownerBoundary(requester, 'authorize'));
-	assert.equal(asks, 1);
-	assert.equal(
-		createPanelAuth(() => now, options).get(login.token, origin),
-		undefined
-	);
-	const second = createPanelAuth(() => now, options),
-		next = second.challenge(origin);
-	second.approve(next.code, source(), delegation(now));
-	const other = second.claim(next.token, origin);
-	now = other.session.expiresAt;
-	assert.equal(
-		createPanelAuth(() => now, options).get(other.token, origin),
-		undefined
-	);
-});
-
-test('invalid persistent session files fail closed and are never silently overwritten', t => {
-	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-panel-invalid-'));
-	t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-	const file = path.join(directory, 'sessions.json'),
-		content = '{"version":1,"sessions":[{"id":"forged"}]}';
-	fs.writeFileSync(file, content);
-	const auth = createPanelAuth(Date.now, { directory: () => directory });
-	assert.throws(() => auth.get('unknown', 'https://panel.example'));
-	assert.equal(fs.readFileSync(file, 'utf8'), content);
 });

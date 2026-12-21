@@ -4,10 +4,11 @@ import { createMethod, createModule } from 'kozz-module-maker';
 // message on the originating WhatsApp boundary. Its default is
 // `localDelete = false`, which means delete for everyone.
 const deleteCommand = createMethod('default', requester => {
+	if (process.env.KOZZ_TENANT_ID && !requester.message.fromHostAccount)
+		return requester.reply(
+			'Apenas a conta conectada pode usar !del nesta instância.'
+		);
 	const target = requester.message.quotedMessage ?? requester.message;
-	console.log(
-		`[DeleteTest] Revoking messageId=${target.id} requestedBy=${requester.message.id}`
-	);
 	return target.delete();
 });
 

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="theme-color" content="#17191b" />
+		<title>Kozz Connect · Minha conta</title>
+		<link rel="stylesheet" href="/wpp/assinaturas.css" />
+		<link rel="stylesheet" href="/wpp/login.css" />
+		<script src="/wpp/login.js" defer></script>
+	</head>
+	<body class="customer-entry" data-portal="customer">
+		<header>
+			<a class="brand" href="/wpp/"
+				>Kozz<span class="brand-connect">Connect</span></a
+			>
+		</header>
+		<main>
+			<section id="access" aria-labelledby="access-title" hidden>
+				<h1 id="access-title">Entre na sua conta</h1>
+				<p class="login-description">Gerencie o Kozz no seu WhatsApp.</p>
+				<form id="access-form" method="post">
+					<label
+						>E-mail<input
+							name="email"
+							type="email"
+							autocomplete="username"
+							placeholder="seu@email.com"
+							maxlength="254"
+							required
+					/></label>
+					<label
+						>Senha<input
+							name="password"
+							type="password"
+							autocomplete="current-password"
+							minlength="12"
+							maxlength="128"
+							required
+					/></label>
+					<p class="muted" id="password-hint" hidden>
+						Use pelo menos 12 caracteres.
+					</p>
+					<button id="access-submit" type="submit">Entrar na minha conta</button>
+				</form>
+				<button id="toggle-access" type="button" class="secondary">
+					Criar conta
+				</button>
+			</section>
+			<p class="status" id="feedback" role="status" aria-live="polite"></p>
+		</main>
+	</body>
+</html>
