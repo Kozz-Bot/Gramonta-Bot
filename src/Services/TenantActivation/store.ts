@@ -1,80 +1,17 @@
+import { connectRoot, absolute, beginWrite, migrate } from './storage';
+import { activationV1 } from './migrations';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-// Callers supply the identity resolved by their server-side authentication.
-type Actor = { id: string; role: 'customer' | 'operator' };
-type Activation = {
-	id: string;
-	accountId: string;
-	whatsappNumber: string;
-	aiEnabled: 0 | 1;
-	createdAt: number;
-	approvedAt: number | null;
-	approvedBy: string | null;
-	paidThrough: number | null;
-	archivedAt: number | null;
-	replacedBy: string | null;
-	revision: number;
-};
-type ProvisioningJob = {
-	id: string;
-	activationId: string;
-	accountId: string;
-	whatsappNumber: string;
-	aiEnabled: boolean;
-	createdAt: number;
-	paidThrough: number;
-	revision: number;
-};
-type ErrorCode =
-	| 'forbidden'
-	| 'invalid_number'
-	| 'not_found'
-	| 'number_changed'
-	| 'plan_changed'
-	| 'number_taken'
-	| 'already_approved'
-	| 'archived'
-	| 'replaced'
-	| 'stale_instance'
-	| 'invalid_plan'
-	| 'invalid_account'
-	| 'invalid_filter'
-	| 'invalid_revision'
-	| 'invalid_paid_through';
-
-export class ActivationError extends Error {
-	constructor(
-		readonly code: ErrorCode,
-		message: string
-	) {
-		super(message);
-	}
-}
-
+import { ActivationError, type Actor, type Activation, type ProvisioningJob, requireRole, normalizeNumber, activationOperations } from './lifecycle';
+export { ActivationError } from './lifecycle';
 export type ManagedProcess = 'kozz-zapo' | 'machine-ai-zapo';
 type ManagedZapo = {
 	processName: ManagedProcess;
 	activationId: string | null;
 	adoptedAt: number;
-};
-
-const requireRole = (actor: Actor, role: Actor['role']) => {
-	if (actor?.role !== role || typeof actor.id !== 'string' || !actor.id.trim())
-		throw new ActivationError('forbidden', 'Acesso não autorizado.');
-	return actor.id;
-};
-
-const normalizeNumber = (input: string) => {
-	const number = typeof input === 'string' && input.trim().replace(/[ ().-]/g, '');
-	if (!number || !/^\+[1-9]\d{7,14}$/.test(number))
-		throw new ActivationError(
-			'invalid_number',
-			'Informe o número com código do país e DDD.'
-		);
-	return number;
 };
 
 const customerView = (request: Activation) => ({
@@ -95,94 +32,19 @@ const columns = `
 export type OperatorFilter = 'all' | 'pending' | 'current' | 'expired' | 'archived';
 export const operatorPageSize = 40;
 
-const createRequests = (
-	table: 'activation_requests' | 'activation_requests_new'
-) => `
-	CREATE TABLE IF NOT EXISTS ${table} (
-		id TEXT PRIMARY KEY NOT NULL,
-		account_id TEXT NOT NULL,
-		whatsapp_number TEXT NOT NULL,
-		ai_enabled INTEGER NOT NULL DEFAULT 0 CHECK (ai_enabled IN (0, 1)),
-		created_at INTEGER NOT NULL,
-		approved_at INTEGER,
-		approved_by TEXT,
-		paid_through INTEGER,
-		archived_at INTEGER,
-		replaced_by TEXT,
-		revision INTEGER NOT NULL DEFAULT 0,
-		CHECK (
-			(approved_at IS NULL AND approved_by IS NULL AND paid_through IS NULL)
-			OR (approved_at IS NOT NULL AND approved_by IS NOT NULL AND
-				paid_through IS NOT NULL AND paid_through > approved_at)
-		)
-	) STRICT;`;
-
 export const createActivationStore = (
-	file = path.resolve('.runtime/tenant-activation/activations.sqlite'),
+	file = path.join(connectRoot(), 'activations.sqlite'),
 	now = Date.now
 ) => {
+	absolute(file);
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 	fs.closeSync(fs.openSync(file, 'a', 0o600));
 	fs.chmodSync(file, 0o600);
 	const db = new DatabaseSync(file);
-	try {
-		db.exec(`
-			PRAGMA busy_timeout=5000;
-			PRAGMA foreign_keys=OFF;
-			BEGIN IMMEDIATE;
-			${createRequests('activation_requests')}
-		`);
-		const fields = db.prepare('PRAGMA table_info(activation_requests)').all();
-		if (!fields.some(column => column.name === 'archived_at')) {
-			const hasAi = fields.some(column => column.name === 'ai_enabled');
-			// Keep activation IDs so jobs, leases and adopted ZAPO processes keep their links.
-			db.exec(`
-				${createRequests('activation_requests_new')}
-				INSERT INTO activation_requests_new
-					(id, account_id, whatsapp_number, ai_enabled, created_at, approved_at, approved_by, paid_through)
-					SELECT id, account_id, whatsapp_number, ${hasAi ? 'ai_enabled' : '0'},
-						created_at, approved_at, approved_by, paid_through
-					FROM activation_requests ORDER BY rowid;
-				DROP TABLE activation_requests;
-				ALTER TABLE activation_requests_new RENAME TO activation_requests;
-			`);
-			if (db.prepare('PRAGMA foreign_key_check').get())
-				throw new Error('Há vínculos inválidos no banco de ativações.');
-		}
-		db.exec(`
-			CREATE UNIQUE INDEX IF NOT EXISTS activation_approved_number
-				ON activation_requests (whatsapp_number)
-				WHERE approved_at IS NOT NULL AND archived_at IS NULL;
-			CREATE UNIQUE INDEX IF NOT EXISTS activation_live_account_number
-				ON activation_requests (account_id, whatsapp_number) WHERE archived_at IS NULL;
-			CREATE INDEX IF NOT EXISTS activation_pending_number
-				ON activation_requests (whatsapp_number)
-				WHERE approved_at IS NULL AND archived_at IS NULL;
-			CREATE TABLE IF NOT EXISTS provisioning_queue (
-				id TEXT PRIMARY KEY NOT NULL,
-				activation_id TEXT NOT NULL UNIQUE REFERENCES activation_requests (id),
-				created_at INTEGER NOT NULL
-			) STRICT;
-			CREATE TABLE IF NOT EXISTS managed_zapo (
-				process_name TEXT PRIMARY KEY NOT NULL,
-				activation_id TEXT UNIQUE REFERENCES activation_requests (id),
-				adopted_at INTEGER NOT NULL
-			) STRICT;
-			CREATE TABLE IF NOT EXISTS pairing_claims (
-				activation_id TEXT PRIMARY KEY REFERENCES activation_requests (id),
-				lease_until INTEGER NOT NULL DEFAULT 0,
-				started INTEGER NOT NULL DEFAULT 0 CHECK (started IN (0, 1))
-			) STRICT;
-			COMMIT;
-			PRAGMA foreign_keys=ON;
-		`);
-	} catch (error) {
-		db.close();
-		throw error;
-	}
+	migrate(db, [activationV1]);
 
 	const transaction = <T>(action: () => T): T => {
-		db.exec('BEGIN IMMEDIATE');
+		beginWrite(db);
 		try {
 			const result = action();
 			db.exec('COMMIT');
@@ -239,6 +101,9 @@ export const createActivationStore = (
 	);
 	const assignPairingLease = db.prepare(
 		'UPDATE pairing_claims SET lease_until = ? WHERE activation_id = ? AND lease_until <= ? AND (started = 0 OR ? = 1)'
+	);
+	const currentLease = db.prepare(
+		'SELECT 1 FROM pairing_claims WHERE activation_id = ? AND lease_until = ? AND lease_until > ?'
 	);
 	const markPairingStarted = db.prepare(
 		'UPDATE pairing_claims SET started = 1, lease_until = 0 WHERE activation_id = ? AND lease_until = ?'
@@ -315,12 +180,6 @@ export const createActivationStore = (
 		if (byCustomerNumber.get(accountId, number) || (approved && approvedNumber.get(number)))
 			throw new ActivationError('number_taken', 'O número já está em uso em outra instância.');
 	};
-	const deadline = (value: number) => {
-		if (!Number.isSafeInteger(value) || value <= now())
-			throw new ActivationError('invalid_paid_through', 'Informe uma vigência futura para o pagamento.');
-		return value;
-	};
-
 	const saveRequest = (
 		actor: Actor,
 		input: string,
@@ -416,121 +275,21 @@ export const createActivationStore = (
 			const created = saveRequest({ id: accountId, role: 'customer' }, number, aiEnabled, { create: true });
 			return requestById(created.id);
 		},
-		operatorEdit(
-			actor: Actor,
-			id: string,
-			revision: number,
-			input: { number: string; aiEnabled: boolean; paidThrough?: number; replaceNumber: boolean }
-		) {
-			requireRole(actor, 'operator');
-			const number = normalizeNumber(input.number);
-			const aiEnabled = input.aiEnabled ? 1 : 0;
-			return transaction(() => {
-				const request = editableRequest(id, revision);
-				if (request.archivedAt !== null)
-					throw new ActivationError('archived', 'Restaure a instância para editar.');
-				const changedNumber = request.whatsappNumber !== number;
-				const approved = request.approvedAt !== null;
-				if (changedNumber) checkAvailable(request.accountId, number, approved);
-				if (!approved) {
-					if (changedNumber || aiEnabled !== request.aiEnabled)
-						changeRequest.run(number, aiEnabled, id);
-					return requestById(id);
-				}
-				const paidThrough = input.paidThrough === undefined
-					? request.paidThrough!
-					: deadline(input.paidThrough);
-				if (!changedNumber) {
-					if (aiEnabled !== request.aiEnabled || paidThrough !== request.paidThrough) {
-						updateSubscription.run(aiEnabled, paidThrough, id);
-						resetPairing.run(id);
-					}
-					return requestById(id);
-				}
-				if (!input.replaceNumber)
-					throw new ActivationError('number_changed', 'Confirme o novo pareamento para trocar o número.');
-				const at = now();
-				const replacement = randomUUID();
-				// Each approved number keeps its own session directory and external grants.
-				setArchived.run(at, replacement, id);
-				createRequest.run(replacement, request.accountId, number, aiEnabled, at);
-				approveRequest.run(request.approvedAt, request.approvedBy, paidThrough, replacement);
-				enqueue.run(randomUUID(), replacement, at);
-				return requestById(replacement);
-			});
-		},
-		operatorArchive(actor: Actor, id: string, revision: number, archive: boolean) {
-			requireRole(actor, 'operator');
-			return transaction(() => {
-				const request = editableRequest(id, revision);
-				if ((request.archivedAt !== null) === archive) return request;
-				if (!archive && request.replacedBy)
-					throw new ActivationError('replaced', 'A vigência foi transferida para o novo número.');
-				if (!archive) checkAvailable(request.accountId, request.whatsappNumber, request.approvedAt !== null);
-				setArchived.run(archive ? now() : null, null, id);
-				if (!archive) resetPairing.run(id);
-				return requestById(id);
-			});
-		},
-
-		approve(
-			actor: Actor,
-			requestId: string,
-			expectedNumber: string,
-			paidThrough: number,
-			expectedAi = false,
-			expectedRevision?: number
-		) {
-			const operatorId = requireRole(actor, 'operator');
-			const number = normalizeNumber(expectedNumber);
-			return transaction(() => {
-				const request = requestById(requestId);
-				if (request.archivedAt !== null)
-					throw new ActivationError('archived', 'Restaure a instância para aprovar.');
-				if (expectedRevision !== undefined && request.revision !== expectedRevision)
-					throw new ActivationError('stale_instance', 'A instância mudou. Abra os detalhes novamente.');
-				if (request.whatsappNumber !== number)
-					throw new ActivationError(
-						'number_changed',
-						'O número mudou. Confira o pedido novamente.'
-					);
-				if (Boolean(request.aiEnabled) !== expectedAi)
-					throw new ActivationError(
-						'plan_changed',
-						'O plano mudou. Confira o pedido novamente.'
-					);
-				if (request.approvedAt !== null) {
-					const job = byActivation.get(request.id);
-					if (!job)
-						throw new Error('Pedido aprovado sem trabalho de provisionamento.');
-					return { request, job: decodeJob(job) };
-				}
-				if (approvedNumber.get(number))
-					throw new ActivationError(
-						'number_taken',
-						'Já existe um pedido aprovado para este número.'
-					);
-				const approvedAt = now();
-				deadline(paidThrough);
-
-				const job = {
-					id: randomUUID(),
-					activationId: request.id,
-					accountId: request.accountId,
-					whatsappNumber: number,
-					aiEnabled: Boolean(request.aiEnabled),
-					createdAt: approvedAt,
-					paidThrough,
-					revision: request.revision + 1,
-				};
-				approveRequest.run(approvedAt, operatorId, paidThrough, request.id);
-				enqueue.run(job.id, request.id, approvedAt);
-				return {
-					request: { ...requestById(request.id) },
-					job,
-				};
-			});
-		},
+		...activationOperations({
+			transaction, now, requestById, editableRequest, checkAvailable,
+			queued(id) {
+				const row = byActivation.get(id);
+				return row && decodeJob(row);
+			},
+			taken: number => Boolean(approvedNumber.get(number)),
+			changeRequest: (...args) => changeRequest.run(...args),
+			updateSubscription: (...args) => updateSubscription.run(...args),
+			resetPairing: id => resetPairing.run(id),
+			setArchived: (...args) => setArchived.run(...args),
+			createRequest: (...args) => createRequest.run(...args),
+			approveRequest: (...args) => approveRequest.run(...args),
+			enqueue: (...args) => enqueue.run(...args),
+		}),
 
 		listProvisioningQueue(actor: Actor) {
 			requireRole(actor, 'operator');
@@ -570,6 +329,11 @@ export const createActivationStore = (
 					return null;
 				return { job: decodeJob(row), lease };
 			});
+		},
+
+		ownsPairing(actor: Actor, id: string, lease: number) {
+			requireRole(actor, 'operator');
+			return Boolean(currentLease.get(id, lease, now()));
 		},
 
 		markPairingStarted(actor: Actor, activationId: string, lease: number) {

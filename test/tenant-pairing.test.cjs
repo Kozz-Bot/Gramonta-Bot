@@ -126,3 +126,28 @@ test('paid requests start isolated pairing workers once and only their account r
 	assert.deepEqual(await workers.retry(one.id), { state: 'paired' });
 	assert.equal(restarts.length, 2);
 });
+
+test('a round shares its initial inventory and refuses effects when the lease expires during revalidation', async t => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kozz-lease-'));
+	let now = 10;
+	const store = createActivationStore(path.join(root, 'activations.sqlite'), () => now);
+	t.after(() => {
+		store.close();
+		fs.rmSync(root, { recursive: true, force: true });
+	});
+	const admin = { id: 'admin', role: 'operator' };
+	for (const id of ['1', '2']) {
+		const number = '+551100000000' + id;
+		const record = store.create({ role: 'customer', id }, number);
+		store.approve(admin, record.id, number, 90000);
+	}
+	const calls = [];
+	const run = async args => {
+		calls.push(args[0]);
+		if (calls.length === 3) now += 31000;
+		return { stdout: '[]' };
+	};
+	await createPairingManager(store, root, path.join(root, 'pair.js'), run).provision();
+	assert.deepEqual(calls, ['jlist', 'jlist', 'jlist']);
+	assert.equal(store.unstartedPairing(admin).length, 2);
+});

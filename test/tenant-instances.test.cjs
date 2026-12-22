@@ -200,3 +200,88 @@ test('paired accounts start separate bot and ZAPO workers and recover a partial 
 	]);
 	assert.deepEqual(await manager.customer('owner', a), { state: 'online' });
 });
+
+test(
+	'slow PM2, orphan, changed script and stale observations are isolated by activation',
+	{ timeout: 5000 },
+	async t => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kozz-reconcile-'));
+		const store = createActivationStore(path.join(root, 'activations.sqlite'));
+		t.after(() => {
+			store.close();
+			fs.rmSync(root, { recursive: true, force: true });
+		});
+		const admin = { id: 'admin', role: 'operator' };
+		const botScript = path.join(root, 'bot.js');
+		const zapoScript = path.join(root, 'zapo.js');
+		function pair(index) {
+			const number = '+551100000000' + index;
+			const { id } = store.create(
+				{ id: 'account-' + index, role: 'customer' },
+				number
+			);
+			store.approve(admin, id, number, Date.now() + 120000);
+			const dir = path.join(root, id);
+			fs.mkdirSync(dir);
+			fs.writeFileSync(path.join(dir, 'pairing-state.json'), '{"state":"paired"}');
+			const db = new DatabaseSync(path.join(dir, 'zapo-auth.sqlite'));
+			db.exec('CREATE TABLE auth_credentials(session_id TEXT,me_jid TEXT)');
+			db.prepare("INSERT INTO auth_credentials VALUES ('default',?)").run(
+				number.slice(1) + '@s.whatsapp.net'
+			);
+			db.close();
+			return id;
+		}
+		const [slow, orphan, wrong, changed] = [1, 2, 3, 4].map(pair);
+		const bot = id => ({
+			name: 'kozz-bot-' + id,
+			pid: 1,
+			pm2_env: {
+				status: 'online',
+				pm_cwd: path.join(root, id, 'bot'),
+				pm_exec_path: botScript,
+				KOZZ_TENANT_REVISION: '1',
+				KOZZ_CONNECT_DATA_DIR: root,
+			},
+		});
+		const entries = [bot(orphan), bot(wrong)];
+		entries[1].pm2_env.pm_exec_path = path.join(root, 'unknown.js');
+		const calls = [];
+		let polls = 0;
+		const blocked = Promise.withResolvers();
+		const healthy = Promise.withResolvers();
+		const started = Promise.withResolvers();
+		const runPm2 = async args => {
+			if (args[0] === 'jlist') {
+				if (++polls === 2) store.operatorArchive(admin, changed, 1, true);
+				return { stdout: JSON.stringify(entries) };
+			}
+			const name = args[args.indexOf('--name') + 1];
+			calls.push(name);
+			if (name === 'kozz-bot-' + slow) {
+				started.resolve();
+				await blocked.promise;
+				throw new Error('PM2 timeout');
+			}
+			if (name === 'kozz-zapo-' + orphan) healthy.resolve();
+			return { stdout: '' };
+		};
+		const manager = createInstanceManager(store, {
+			root,
+			dataDir: root,
+			botScript,
+			zapoScript,
+			runPm2,
+		});
+		const round = manager.provision();
+		try {
+			await Promise.all([started.promise, healthy.promise]);
+			assert.deepEqual(calls.sort(), ['kozz-bot-' + slow, 'kozz-zapo-' + orphan]);
+		} finally {
+			blocked.resolve();
+		}
+		await round;
+		assert.equal(calls.length, 2);
+		assert.ok(polls >= 3);
+	}
+);

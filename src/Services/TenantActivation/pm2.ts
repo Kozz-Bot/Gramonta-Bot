@@ -38,7 +38,8 @@ export type Pm2Entry = {
 		pm_exec_path: string;
 		status: string;
 		KOZZ_TENANT_REVISION?: string;
-		env?: { KOZZ_TENANT_REVISION?: string };
+		KOZZ_CONNECT_DATA_DIR?: string;
+		env?: NodeJS.ProcessEnv;
 	};
 };
 
@@ -57,4 +58,51 @@ export function findProcess(
 	)
 		throw new Error('O processo no PM2 não corresponde à instância.');
 	return entry;
+}
+
+export type Inventory = () => Promise<Pm2Entry[]>;
+
+export function observe(run = invokePm2): Inventory {
+	let pending: Promise<Pm2Entry[]> | undefined;
+	return () =>
+		(pending ??= run(['jlist']).then(
+			result => JSON.parse(result.stdout) as Pm2Entry[]
+		));
+}
+
+export type WorkerSpec = {
+	name: string;
+	cwd: string;
+	script: string;
+	env: NodeJS.ProcessEnv;
+};
+
+export async function applyWorker(
+	run: typeof invokePm2,
+	service: WorkerSpec,
+	entry?: Pm2Entry
+) {
+	if (entry) {
+		findProcess([entry], service.name, service.cwd, service.script);
+		if (entry.name !== service.name) throw new Error('Processo inesperado.');
+		return run(['restart', entry.name, '--update-env'], service.env);
+	}
+	return run(
+		[
+			'start',
+			service.script,
+			'--name',
+			service.name,
+			'--cwd',
+			service.cwd,
+			'--namespace',
+			'kozz-connect',
+			'--interpreter',
+			process.execPath,
+			'--force',
+			'--stop-exit-codes',
+			'0',
+		],
+		service.env
+	);
 }

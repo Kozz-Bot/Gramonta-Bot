@@ -1,4 +1,4 @@
-import { invokePm2 } from './pm2';
+import { invokePm2, observe, type Inventory } from './pm2';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -152,7 +152,9 @@ export const createZapoManager = (
 	): Instance | null => {
 		const spec = definitions[processName];
 		if (!spec) return null;
-		const app = processes.find(process => process.name === processName);
+		const matches = processes.filter(process => process.name === processName);
+		if (matches.length !== 1) return null;
+		const [app] = matches;
 		const env = app?.pm2_env;
 		const directory = path.join(root, 'instances', spec.app, '.runtime/whatsapp');
 		if (
@@ -172,14 +174,14 @@ export const createZapoManager = (
 			boundary: config('BOUNDARY_NAME', 'kozz-zapo'),
 		};
 	};
-	const status = (processName: ManagedProcess) => {
+	const status = (processName: ManagedProcess, snapshot?:Inventory) => {
 		const unavailable: Sample = { state: 'unavailable', number: null };
 		if (restarting.has(processName)) return Promise.resolve(unavailable);
 		const existing = statusCache.get(processName);
 		if (existing && existing.expires > Date.now()) return existing.value;
 		const value = (async (): Promise<Sample> => {
 			try {
-				const instance = inspect(processName, await getProcesses());
+				const instance = inspect(processName, await (snapshot ?? getProcesses)());
 				if (!instance) return unavailable;
 				if (!instance.online) return { state: 'disconnected', number: null };
 				const number = phoneNumber(instance.database, instance.session);
@@ -238,7 +240,7 @@ export const createZapoManager = (
 				state: state === 'online' && !number ? ('unavailable' as const) : state,
 			};
 		},
-		async list() {
+		async list(snapshot = observe(runPm2)) {
 			return Promise.all(
 				store
 					.managedZapo(admin)
@@ -247,7 +249,7 @@ export const createZapoManager = (
 						id: item.processName,
 						label: definitions[item.processName].label,
 						linked: Boolean(item.activationId),
-						state: (await status(item.processName)).state,
+						state: (await status(item.processName, snapshot)).state,
 					}))
 			);
 		},

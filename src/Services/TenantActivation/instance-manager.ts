@@ -1,3 +1,7 @@
+import { observe, applyWorker, type WorkerSpec as Service } from './pm2';
+import { currentRevision, planWorkers, reconcile, running } from './reconcile';
+import { absolute, connectRoot } from './storage';
+import { rights } from './subscription';
 import { mkdirSync, readlinkSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -22,7 +26,6 @@ const operator = { id: 'instance-worker', role: 'operator' } as const;
 const gatewayAddress = () =>
 	`ws://127.0.0.1:${process.env.KOZZ_CONNECT_PORT || 4523}`;
 
-type Service = { name: string; cwd: string; script: string; env: NodeJS.ProcessEnv };
 type State =
 	| ReturnType<typeof labelState>
 	| 'paired'
@@ -35,6 +38,8 @@ export const createInstanceManager = (
 	store: Store,
 	{
 		root = pairingRoot(),
+		dataDir = connectRoot(),
+		clock = Date.now,
 		pairScript = pairingScript(),
 		botScript = path.resolve('dist/tenant-worker.js'),
 		zapoScript = path.resolve('../../framework/kozz-zapo/dist/tenant-boundary.js'),
@@ -43,13 +48,17 @@ export const createInstanceManager = (
 		readStatus = probe,
 	} = {}
 ) => {
-	const directory = (id: string) => path.join(root, id);
+	absolute(root);
+	absolute(dataDir);
+	const directory = (id: string) => {
+		if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('Ativação inválida.');
+		return path.join(root, id);
+	};
 	const jobs = () =>
 		store
 			.listProvisioningQueue(operator)
 			.filter(job => hasPaired(directory(job.activationId)));
-	const processes = async () =>
-		JSON.parse((await runPm2(['jlist'])).stdout) as Pm2Entry[];
+	const processes = () => observe(runPm2)();
 	const inspect = (entries: Pm2Entry[], service: Service) =>
 		findProcess(entries, service.name, service.cwd, service.script);
 
@@ -66,18 +75,16 @@ export const createInstanceManager = (
 			KOZZ_TENANT_PAID_THROUGH: String(paidThrough),
 			KOZZ_TENANT_REVISION: String(revision),
 		};
-		const aiEnv = aiEnabled
-			? Object.fromEntries(
-					[
-						'FUELIX_API_KEY',
-						'FUELIX_BASE_URL',
-						'LLM_MODEL',
-						'IMAGE_GENERATION_MODEL',
-						'SPEECH_MODEL',
-						'TRANSCRIPTION_MODEL',
-					].map(name => [name, process.env[name]])
-				)
-			: {};
+		const aiEnv = Object.fromEntries(
+			[
+				'FUELIX_API_KEY',
+				'FUELIX_BASE_URL',
+				'LLM_MODEL',
+				'IMAGE_GENERATION_MODEL',
+				'SPEECH_MODEL',
+				'TRANSCRIPTION_MODEL',
+			].map(name => [name, aiEnabled ? process.env[name] : ''])
+		);
 		return [
 			{
 				name: `kozz-bot-${id}`,
@@ -89,6 +96,7 @@ export const createInstanceManager = (
 					...aiEnv,
 					KOZZ_NAMESPACE: tenantNamespace(id),
 					KOZZ_TENANT_ID: id,
+					KOZZ_CONNECT_DATA_DIR: dataDir,
 					KOZZ_TENANT_NUMBER: whatsappNumber,
 					KOZZ_TENANT_AI_ENABLED: String(aiEnabled),
 				},
@@ -130,31 +138,12 @@ export const createInstanceManager = (
 			'default'
 		) === job.whatsappNumber;
 
-	const currentRevision = (entry: Pm2Entry) =>
-		entry.pm2_env.KOZZ_TENANT_REVISION ??
-		entry.pm2_env.env?.KOZZ_TENANT_REVISION ??
-		'0';
-
-	function workersToSync(job: Job, entries: Pm2Entry[]) {
-		const { activationId: id } = job;
-		const pairing = findProcess(
-			entries,
-			pairingProcessName(id),
-			directory(id),
-			pairScript
-		);
-		if (
-			pairing &&
-			(pairing.pid || !['stopped', 'errored'].includes(pairing.pm2_env.status))
-		)
-			return [];
-		return services(job).flatMap(service => {
-			const entry = inspect(entries, service);
-			return !entry || currentRevision(entry) !== String(job.revision)
-				? [{ service, entry }]
-				: [];
+	const workersToSync = (job: Job, entries: Pm2Entry[]) =>
+		planWorkers(entries, services(job), job.revision, {
+			name: pairingProcessName(job.activationId),
+			cwd: directory(job.activationId),
+			script: pairScript,
 		});
-	}
 
 	async function provisionJob(job: Job, entries: Pm2Entry[]) {
 		if (
@@ -167,35 +156,22 @@ export const createInstanceManager = (
 		if (!claim) return;
 		const { job: desired, lease } = claim;
 		const current = () =>
+			store.ownsPairing(operator, desired.activationId, lease) &&
 			store.customerPairing(
 				{ id: desired.accountId, role: 'customer' },
 				desired.activationId
 			)?.revision === desired.revision;
-		for (const { service, entry } of workersToSync(desired, await processes())) {
-			if (!current()) break;
-			prepare(service);
-			await runPm2(
-				entry
-					? ['restart', entry.name, '--update-env']
-					: [
-							'start',
-							service.script,
-							'--name',
-							service.name,
-							'--cwd',
-							service.cwd,
-							'--namespace',
-							'kozz-connect',
-							'--interpreter',
-							process.execPath,
-							'--force',
-							'--stop-exit-codes',
-							'0',
-						],
-				service.env
+		for (const planned of workersToSync(desired, entries)) {
+			const fresh = workersToSync(desired, await processes()).find(
+				item => item.service.name === planned.service.name
 			);
+			if (!current() || !verified(desired) || restarting.has(job.activationId))
+				return;
+			if (!fresh) continue;
+			prepare(fresh.service);
+			await applyWorker(runPm2, fresh.service, fresh.entry);
 		}
-		store.markPairingStarted(operator, desired.activationId, lease);
+		if (current()) store.markPairingStarted(operator, desired.activationId, lease);
 		samples.delete(desired.activationId);
 	}
 
@@ -211,11 +187,11 @@ export const createInstanceManager = (
 
 	async function stopInactive(job: Job, entries: Pm2Entry[]) {
 		for (const entry of workersFor(job, entries)) {
-			if (
-				!entry ||
-				(!entry.pid && ['stopped', 'errored'].includes(entry.pm2_env.status))
-			)
-				continue;
+			if (!entry || !running(entry)) continue;
+			const fresh = workersFor(job, await processes()).find(
+				candidate => candidate?.name === entry.name
+			);
+			if (!fresh || !running(fresh) || fresh.pid !== entry.pid) continue;
 			if (
 				store.customerPairing(
 					{ id: job.accountId, role: 'customer' },
@@ -229,15 +205,19 @@ export const createInstanceManager = (
 	}
 
 	let scanning = false;
-	const samples = new Map<string, { until: number; value: Promise<State> }>();
+	const samples = new Map<
+		string,
+		{ revision: number; until: number; value: Promise<State> }
+	>();
 	const restarting = new Set<string>();
 
 	function status(job: Job, snapshot?: Pm2Entry[]) {
-		if (job.paidThrough <= Date.now()) return Promise.resolve('expired' as const);
+		if (!rights(job, clock()).whatsapp) return Promise.resolve('expired' as const);
 		const id = job.activationId;
 		if (restarting.has(id)) return Promise.resolve('activating' as const);
 		const sample = samples.get(id);
-		if (sample && sample.until > Date.now()) return sample.value;
+		if (sample?.revision === job.revision && sample.until > Date.now())
+			return sample.value;
 		const value = (async (): Promise<State> => {
 			try {
 				const entries = snapshot ?? (await processes());
@@ -270,7 +250,7 @@ export const createInstanceManager = (
 				return 'activation_failed';
 			}
 		})();
-		samples.set(id, { until: Date.now() + 5000, value });
+		samples.set(id, { revision: job.revision, until: Date.now() + 5000, value });
 		return value;
 	}
 
@@ -285,33 +265,25 @@ export const createInstanceManager = (
 				legacy: false,
 			};
 		},
-		async provision() {
+		async provision(snapshot = observe(runPm2)) {
 			if (scanning) return;
 			scanning = true;
 			try {
 				const registered = store.listProvisioningQueue(operator);
-				const at = Date.now();
-				const active = registered.filter(
-					job => job.paidThrough > at && hasPaired(directory(job.activationId))
-				);
+				const at = clock();
+				const active = registered.filter(job => rights(job, at).whatsapp);
 				const inactive = [
 					...store.listArchivedProvisioning(operator),
-					...registered.filter(job => job.paidThrough <= at),
+					...registered.filter(job => !rights(job, at).whatsapp),
 				];
-				if (!active.length && !inactive.length) return;
-				const entries = await processes();
-				for (const job of inactive) {
-					await stopInactive(job, entries).catch(() =>
-						console.warn(
-							'[Kozz Connect] Não foi possível parar uma instância inativa.'
-						)
-					);
-				}
-				for (const job of active) {
-					await provisionJob(job, entries).catch(() =>
-						console.warn('[Kozz Connect] Não foi possível ativar uma instância.')
-					);
-				}
+				const paired = active.filter(job => hasPaired(directory(job.activationId)));
+				if (!paired.length && !inactive.length) return;
+				const entries = await snapshot();
+				const tasks = [
+					...inactive.map(job => () => stopInactive(job, entries)),
+					...paired.map(job => () => provisionJob(job, entries)),
+				];
+				await reconcile(tasks, perform => perform());
 			} finally {
 				scanning = false;
 			}
@@ -325,10 +297,10 @@ export const createInstanceManager = (
 				? { state: await status(job) }
 				: null;
 		},
-		async list() {
+		async list(snapshot = observe(runPm2)) {
 			const paired = jobs();
 			if (!paired.length) return [];
-			const entries = await processes();
+			const entries = await snapshot();
 			return Promise.all(
 				paired.map(async job => ({
 					id: tenantBoundaryName(job.activationId),
@@ -342,7 +314,7 @@ export const createInstanceManager = (
 			const job = jobs().find(job => tenantBoundaryName(job.activationId) === id);
 			if (!job) throw new ActivationError('not_found', 'Instância não gerenciada.');
 			if (
-				job.paidThrough <= Date.now() ||
+				!rights(job, clock()).whatsapp ||
 				!verified(job) ||
 				restarting.has(job.activationId)
 			)
@@ -361,6 +333,15 @@ export const createInstanceManager = (
 						'Aguarde a preparação da instância.'
 					);
 				for (const entry of registered) {
+					const inventory = await processes();
+					const fresh = services(job)
+						.map(service => inspect(inventory, service))
+						.find(item => item?.name === entry!.name);
+					if (!fresh || fresh.pid !== entry!.pid || !verified(job))
+						throw new ActivationError(
+							'stale_instance',
+							'A instância mudou. Atualize os detalhes.'
+						);
 					if (
 						store.customerPairing(
 							{ id: job.accountId, role: 'customer' },

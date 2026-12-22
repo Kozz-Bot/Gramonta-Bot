@@ -1,12 +1,9 @@
+import { createConnectServices } from './services';
+import { rights } from './subscription';
 import express from 'express';
-import { createTenantAiPortal } from '../TenantAI/web';
-import { createAutomationPortal } from '../Automate/web';
-import { accountEmail, accountPassword, configuredOwnerAccountId, createAccountStore } from './accounts';
+import { accountEmail, accountPassword, configuredOwnerAccountId } from './accounts';
 import { ActivationError, createActivationStore, type OperatorFilter } from './store';
 import { accountAiStatus } from './entitlements';
-import { createZapoManager } from './zapo-manager';
-import { createPairingManager } from './pairing';
-import { createInstanceManager } from './instance-manager';
 import type {
 	AccountRole,
 	InstanceDetails,
@@ -62,7 +59,7 @@ const instanceDetails = (
 	billingStatus:
 		activation.status === 'pending'
 			? 'pending'
-			: (activation.paidThrough ?? 0) > now
+			: rights(activation, now).whatsapp
 				? 'current'
 				: 'expired',
 });
@@ -84,13 +81,8 @@ const activationError = (error: unknown, res: express.Response) => {
 };
 
 export const createTenantPortal = () => {
-	let accountStore: ReturnType<typeof createAccountStore> | undefined;
-	let activationStore: ReturnType<typeof createActivationStore> | undefined;
-	let zapoManager: ReturnType<typeof createZapoManager> | undefined;
-	let pairingManager: ReturnType<typeof createPairingManager> | undefined;
-	let instanceManager: ReturnType<typeof createInstanceManager> | undefined;
-	const accounts = () => (accountStore ??= createAccountStore());
-	const activations = () => (activationStore ??= createActivationStore());
+	const { accounts, activations, connectionFor, automation, listInstances, assistant,
+		retry, listProcesses, restart, processPairingQueue } = createConnectServices(instanceDetails);
 	const accountRole = (id: string): AccountRole =>
 		id === configuredOwnerAccountId() ? 'owner' : 'customer';
 	const browserAccount = (req: express.Request) => {
@@ -98,24 +90,6 @@ export const createTenantPortal = () => {
 		const account = token ? accounts().getSession(token) : undefined;
 		return account && { ...account, role: accountRole(account.id) };
 	};
-	const zapo = () => (zapoManager ??= createZapoManager(activations()));
-	const pairing = () => (pairingManager ??= createPairingManager(activations()));
-	const instances = () => (instanceManager ??= createInstanceManager(activations()));
-	const connectionFor = async (accountId: string, id?: string) =>
-		(await zapo().customer(accountId, id)) ??
-		(await instances().customer(accountId, id)) ??
-		pairing().customerState(accountId, id);
-	const automation = createAutomationPortal({ activations, instances, zapo });
-	const listInstances = (accountId: string) => {
-		const now = Date.now();
-		return activations().customerActivations({ id: accountId, role: 'customer' })
-			.map(activation => instanceDetails(activation, now));
-	};
-	const assistant = createTenantAiPortal({
-		automation,
-		listInstances,
-		activeSession: (token, accountId) => accounts().getSession(token)?.id === accountId,
-	});
 	const snapshot = (account: { id: string; email: string }) => {
 		const list = activations()
 			.customerActivations({ id: account.id, role: 'customer' })
@@ -296,7 +270,7 @@ export const createTenantPortal = () => {
 		async (req, res) => {
 			try {
 				res.json({
-					instance: await pairing().retry(customerActor(res).id, req.params.id),
+					instance: await retry(customerActor(res).id, req.params.id),
 				});
 			} catch (error) {
 				activationError(error, res);
@@ -396,7 +370,7 @@ export const createTenantPortal = () => {
 		paidThrough: record.paidThrough,
 		archived: record.archivedAt !== null,
 		replaced: record.replacedBy !== null,
-		status: record.approvedAt === null ? 'pending' : (record.paidThrough ?? 0) > Date.now() ? 'current' : 'expired',
+		status: record.approvedAt === null ? 'pending' : rights({paidThrough: record.paidThrough}, Date.now()).whatsapp ? 'current' : 'expired',
 		managed: system.has(record.id),
 		revision: record.revision,
 	});
@@ -486,18 +460,14 @@ export const createTenantPortal = () => {
 	});
 	operator.get('/instances', async (req, res) => {
 		try {
-			if (req.query.scope === 'system') return res.json({ instances: await zapo().list() });
-			const lists = await Promise.all([zapo().list(), instances().list()]);
-			res.json({ instances: lists.flat() });
+			res.json({ instances: await listProcesses(req.query.scope === 'system') });
 		} catch (error) {
 			activationError(error, res);
 		}
 	});
 	operator.post('/instances/:id/restart', async (req, res) => {
 		try {
-			if (['kozz-zapo', 'machine-ai-zapo'].includes(req.params.id))
-				await zapo().restart(req.params.id);
-			else await instances().restart(req.params.id);
+			await restart(req.params.id);
 			res.status(202).json({ status: 'restarting' });
 		} catch (error) {
 			activationError(error, res);
@@ -513,9 +483,6 @@ export const createTenantPortal = () => {
 		operator,
 		automation,
 		assistant,
-		async processPairingQueue() {
-			await pairing().provision();
-			await instances().provision();
-		},
+		processPairingQueue,
 	};
 };

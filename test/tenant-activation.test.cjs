@@ -290,3 +290,175 @@ test('two processes approving the same request enqueue exactly one provisioning 
 	assert.equal(jobs[0].activationId, pending.id);
 	assert.equal(jobs[0].paidThrough, paidThrough);
 });
+
+test('channel policy and a running worker reject stale revisions and transferred numbers', t => {
+	const { rights } = require(
+		path.join(appBuild, 'Services/TenantActivation/subscription')
+	);
+	const { workerAccess } = require(
+		path.join(appBuild, 'Services/TenantActivation/worker-access')
+	);
+	const { open, file } = setup(t);
+	const store = open();
+	const pending = store.submit(customer, number, true);
+	const plan = { status: 'approved', paidThrough, aiEnabled: true, revision: 1 };
+	for (const [record, time, base, ai] of [
+		[{ ...plan, status: 'pending' }, openedAt, false, false],
+		[plan, paidThrough, false, false],
+		[plan, paidThrough - 1, true, true],
+		[{ ...plan, aiEnabled: false }, openedAt, true, false],
+		[{ ...plan, archivedAt: openedAt }, openedAt, false, false],
+		[{ ...plan, revision: 2 }, openedAt, false, false],
+	]) {
+		const access = rights(record, time, 1);
+		assert.deepEqual(access, {
+			whatsapp: base,
+			automate: base,
+			events: base,
+			ai,
+			assistant: ai,
+			mcp: ai,
+			routines: ai,
+		});
+	}
+	function launch(record) {
+		const worker = workerAccess({
+			KOZZ_CONNECT_DATA_DIR: path.dirname(file),
+			KOZZ_NAMESPACE: 'tenant-' + record.id,
+			KOZZ_TENANT_ID: record.id,
+			KOZZ_TENANT_NUMBER: record.whatsappNumber,
+			KOZZ_TENANT_REVISION: String(record.revision),
+			KOZZ_TENANT_AI_ENABLED: String(Boolean(record.aiEnabled)),
+			KOZZ_TENANT_PAID_THROUGH: String(record.paidThrough),
+		});
+		t.after(() => worker.close());
+		return worker;
+	}
+	const { request } = store.approve(operator, pending.id, number, paidThrough, true);
+	const worker = launch(request);
+	assert.equal(worker.allowed(paidThrough - 1, true), true);
+	assert.equal(worker.allowed(paidThrough), false);
+	const renewed = store.operatorEdit(operator, request.id, 1, {
+		number,
+		aiEnabled: false,
+		paidThrough: paidThrough + 5000,
+	});
+	assert.equal(worker.allowed(openedAt, true), false);
+	const base = launch(renewed);
+	assert.equal(base.allowed(paidThrough), true);
+	assert.equal(base.allowed(openedAt, true), false);
+	const next = store.operatorEdit(operator, request.id, renewed.revision, {
+		number: newNumber,
+		replaceNumber: true,
+		aiEnabled: true,
+	});
+	assert.equal(base.allowed(openedAt), false);
+	const current = launch(next);
+	assert.equal(current.allowed(paidThrough, true), true);
+	store.operatorArchive(operator, next.id, next.revision, true);
+	assert.equal(current.allowed(openedAt), false);
+});
+
+test('a contended write measures lock wait and commits exactly once', async t => {
+	const { Worker } = require('node:worker_threads');
+	const { once } = require('node:events');
+	const { channel } = require('node:diagnostics_channel');
+	const timing = channel('kozz.connect.sqlite');
+	const samples = [];
+	const listener = sample => samples.push(sample);
+	timing.subscribe(listener);
+	t.after(() => timing.unsubscribe(listener));
+	const { file, open } = setup(t);
+	const store = open();
+	const blocker = new Worker(
+		`
+		const {workerData,parentPort} = require('node:worker_threads');
+		const db = new (require('node:sqlite').DatabaseSync)(workerData);
+		db.exec('BEGIN IMMEDIATE');
+		parentPort.postMessage(true);
+		setTimeout(()=>{db.exec('ROLLBACK'); db.close();},150);
+	`,
+		{ eval: true, workerData: file }
+	);
+	await once(blocker, 'message');
+	store.submit(customer, number);
+	assert.equal(store.customerActivations(customer).length, 1);
+	const last = samples.at(-1);
+	assert.ok(last.ok && last.operation === 'begin' && last.durationMs >= 50);
+	t.diagnostic('SQLite lock wait (ms) ' + Math.round(last.durationMs));
+});
+
+test('old databases upgrade, restore from offline copies and remain readable on rollback', t => {
+	const { file } = setup(t);
+	const { createTenantAiStore } = require(
+		path.join(appBuild, 'Services/TenantAI/store')
+	);
+	const { connectRoot } = require(
+		path.join(appBuild, 'Services/TenantActivation/storage')
+	);
+	assert.throws(() => connectRoot({ KOZZ_TENANT_ID: 'a' }));
+	assert.throws(() => connectRoot({ KOZZ_CONNECT_DATA_DIR: '../other' }));
+	assert.throws(() => createActivationStore('relative.sqlite'));
+	const assistant = path.join(path.dirname(file), 'assistant.sqlite');
+	const old = new DatabaseSync(file);
+	old.exec(`CREATE TABLE activation_requests(id TEXT PRIMARY KEY, account_id TEXT, whatsapp_number TEXT, created_at INTEGER, approved_at INTEGER, approved_by TEXT, paid_through INTEGER);
+	INSERT INTO activation_requests VALUES ('legacy','account-a','+5511000000001',1,2,'admin',999);
+	CREATE TABLE provisioning_queue(id TEXT PRIMARY KEY, activation_id TEXT UNIQUE REFERENCES activation_requests(id),created_at INTEGER);
+	INSERT INTO provisioning_queue VALUES ('job','legacy',2)`);
+	old.close();
+	const ai = new DatabaseSync(assistant);
+	ai.exec(`CREATE TABLE actions(id TEXT PRIMARY KEY,account TEXT,activation TEXT,origin TEXT,source TEXT,kind TEXT,chat_id TEXT,preview TEXT,payload TEXT,status TEXT,created INTEGER,detail TEXT);
+	INSERT INTO actions VALUES ('original','a','legacy','','','','','','','pending',2,NULL)`);
+	ai.close();
+	for (const db of [file, assistant]) fs.copyFileSync(db, db + '.backup');
+	for (const restore of [false, true]) {
+		if (restore)
+			for (const db of [file, assistant]) fs.copyFileSync(db + '.backup', db);
+		const store = createActivationStore(file, () => 10);
+		assert.equal(store.customerPairing(customer, 'legacy').id, 'job');
+		store.close();
+		const bot = createTenantAiStore(assistant);
+		const client = { name: 'synthetic', redirects: [] };
+		const id = bot.register(client);
+		bot.close();
+		for (const db of [file, assistant]) {
+			const check = new DatabaseSync(db);
+			assert.equal(check.prepare('PRAGMA user_version').get().user_version, 1);
+			assert.equal(
+				check.prepare('PRAGMA integrity_check').get().integrity_check,
+				'ok'
+			);
+			assert.equal(check.prepare('PRAGMA foreign_key_check').get(), undefined);
+			if (db === assistant)
+				assert.equal(
+					check.prepare('SELECT id,chat_name,hidden_at FROM actions').get().id,
+					'original'
+				);
+			check.close();
+		}
+		if (process.env.KOZZ_ROLLBACK_BUILD) {
+			const previous = path.resolve(process.env.KOZZ_ROLLBACK_BUILD, 'Services');
+			const legacy = require(
+				path.join(previous, 'TenantActivation/store')
+			).createActivationStore(file, () => 10);
+			assert.equal(legacy.customerPairing(customer, 'legacy').id, 'job');
+			legacy.close();
+			const code =
+				'const store=require(process.argv[1]).createTenantAiStore(process.argv[2]);process.stdout.write(JSON.stringify(store.client(process.argv[3])))';
+			assert.deepEqual(
+				JSON.parse(
+					require('node:child_process').execFileSync(
+						process.execPath,
+						['-e', code, path.join(previous, 'TenantAI/store'), assistant, id],
+						{ encoding: 'utf8' }
+					)
+				),
+				client
+			);
+		}
+	}
+	const newer = new DatabaseSync(file);
+	newer.exec('PRAGMA user_version=2');
+	newer.close();
+	assert.throws(() => createActivationStore(file), /incompatível/);
+});

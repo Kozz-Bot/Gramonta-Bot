@@ -1,3 +1,6 @@
+import { reconcile } from './reconcile';
+import { observe } from './pm2';
+import { absolute, connectRoot } from './storage';
 import { randomUUID } from 'node:crypto';
 import {
 	mkdirSync,
@@ -9,7 +12,7 @@ import {
 import path from 'node:path';
 import type { ConnectionStatus } from './dashboard-contracts';
 import { ActivationError, type createActivationStore } from './store';
-import { findProcess, invokePm2, type Pm2Entry } from './pm2';
+import { findProcess, invokePm2 } from './pm2';
 
 type Store = ReturnType<typeof createActivationStore>;
 type Job = NonNullable<ReturnType<Store['customerPairing']>>;
@@ -26,7 +29,7 @@ function writePrivateJson(file: string, value: object) {
 	renameSync(temporary, file);
 }
 export const pairingProcessName = (id: string) => `kozz-zapo-pair-${id}`;
-export const pairingRoot = () => path.resolve('.runtime/tenant-activation/pairing');
+export const pairingRoot = () => path.join(connectRoot(), 'pairing');
 export const pairingScript = () =>
 	path.resolve('../../framework/kozz-zapo/dist/pairing-worker.js');
 
@@ -47,6 +50,7 @@ export const createPairingManager = (
 	script = pairingScript(),
 	runPm2 = invokePm2
 ) => {
+	absolute(root);
 	const instanceDirectory = (activationId: string) => {
 		if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(activationId))
 			throw new Error('Identificador de ativação inválido.');
@@ -104,26 +108,49 @@ export const createPairingManager = (
 		}
 	};
 
-	async function start(activationId: string, retry: boolean) {
+	async function start(
+		activationId: string,
+		retry: boolean,
+		inventory = observe(runPm2)
+	) {
 		const claim = store.claimPairing(operator, activationId, retry);
 		if (!claim) return;
 		const { job, lease } = claim;
 		const directory = instanceDirectory(activationId);
 		const name = pairingProcessName(activationId);
-		const processes = JSON.parse((await runPm2(['jlist'])).stdout) as Pm2Entry[];
-		const existing = findProcess(processes, name, directory, script);
+		const current = () =>
+			store.ownsPairing(operator, activationId, lease) &&
+			store.customerPairing({ role: 'customer', id: job.accountId }, activationId)
+				?.revision === job.revision;
+		if (hasPaired(directory)) {
+			if (current()) store.markPairingStarted(operator, activationId, lease);
+			return;
+		}
+		const existing = findProcess(await inventory(), name, directory, script);
+		if (!current()) return;
 		const snapshot = read(job);
-		const activeAttempt = ['starting', 'waiting_for_pairing', 'refreshing_qr'].includes(
-			snapshot.state
-		);
+		const activeAttempt = [
+			'starting',
+			'waiting_for_pairing',
+			'refreshing_qr',
+		].includes(snapshot.state);
 		if (
 			snapshot.state === 'paired' ||
 			(existing?.pm2_env.status === 'online' && activeAttempt) ||
-			(existing && !['online', 'stopped', 'errored'].includes(existing.pm2_env.status))
+			(existing &&
+				!['online', 'stopped', 'errored'].includes(existing.pm2_env.status))
 		) {
 			store.markPairingStarted(operator, activationId, lease);
 			return;
 		}
+		const fresh = findProcess(await observe(runPm2)(), name, directory, script);
+		if (
+			fresh?.pid !== existing?.pid ||
+			fresh?.pm2_env.status !== existing?.pm2_env.status ||
+			!current() ||
+			hasPaired(directory)
+		)
+			return;
 		mkdirSync(directory, { recursive: true, mode: 0o700 });
 		writePrivateJson(path.join(directory, 'pairing-config.json'), {
 			number: job.whatsappNumber,
@@ -146,19 +173,17 @@ export const createPairingManager = (
 		} else {
 			await runPm2(['restart', name]);
 		}
-		store.markPairingStarted(operator, activationId, lease);
+		if (current()) store.markPairingStarted(operator, activationId, lease);
 	}
 
 	let scanning = false;
-	async function provision() {
+	async function provision(inventory = observe(runPm2)) {
 		if (scanning) return;
 		scanning = true;
 		try {
-			for (const { activationId } of store.unstartedPairing(operator)) {
-				await start(activationId, false).catch(() =>
-					console.warn('[Kozz] Não foi possível iniciar um pareamento.')
-				);
-			}
+			await reconcile(store.unstartedPairing(operator), ({ activationId }) =>
+				start(activationId, false, inventory)
+			);
 		} finally {
 			scanning = false;
 		}

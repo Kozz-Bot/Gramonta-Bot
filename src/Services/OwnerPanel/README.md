@@ -164,6 +164,29 @@ da vigência em milissegundos Unix). O módulo `!ai` checa a opção e a vigênc
 antes de executar comandos. A preferência pendente no painel do cliente não é
 usada como autorização.
 
+O gerenciador passa `KOZZ_CONNECT_DATA_DIR` absoluto ao worker do bot.
+O padrão no servidor continua sendo `.runtime/tenant-activation` sob o
+Gramonta. Ao configurar um diretório diferente, use o mesmo caminho em
+todos os consumidores. O worker exige o caminho explícito, confere o número,
+o namespace e `KOZZ_TENANT_REVISION` com o cadastro em leitura e recusa
+comandos quando a configuração fica obsoleta. A rodada seguinte atualiza o
+ambiente pelo PM2. Um script ou diretório divergente exige inspeção manual.
+
+Os bancos de ativações e assistente usam `PRAGMA user_version` por arquivo.
+O canal de diagnóstico `kozz.connect.sqlite` publica a duração em milissegundos
+de migrações e da aquisição da trava de escrita, com o resultado da operação.
+Para repetir a prova de compatibilidade, defina `KOZZ_ROLLBACK_BUILD` como o
+caminho absoluto do `dist` compilado de `c271ac0` ao executar
+`node --test test/tenant-activation.test.cjs`. O teste usa arquivos temporários.
+
+Para reverter, suspenda as escritas, o agendador e a reconciliação. Encerre
+os consumidores dos bancos, preserve uma cópia consistente com o WAL e
+confira a integridade. Volte o painel e os workers ao mesmo build anterior,
+mantendo o layout padrão e as sessões. A versão 1 é legível pela etapa 2.
+Em caso de falha de integridade, restaure uma cópia verificada em diretório
+separado e reconcilie alterações posteriores antes de retomar as escritas.
+Confirme que há um único executor, as vigências e os vínculos de cada conta.
+
 O gateway `kozz-connect-gw` escuta em `127.0.0.1:4523` e atende os namespaces
 `tenant-<id>`. Os clientes usam as rotas de conta do `/wpp/`. Os processos
 referenciam o código compilado e a chave de assinatura do servidor por caminhos

@@ -9,7 +9,7 @@ import type { createActivationStore } from '../TenantActivation/store';
 import type { createInstanceManager } from '../TenantActivation/instance-manager';
 import type { createZapoManager } from '../TenantActivation/zapo-manager';
 import { commandIntegrations } from '../TenantActivation/command-integrations';
-import { hasPaidAi } from '../TenantActivation/entitlements';
+import { rights } from '../TenantActivation/subscription';
 import {
 	tenantCommands,
 	tenantIntegrationRequirement,
@@ -37,6 +37,7 @@ type Dependencies = {
 	activations: () => ReturnType<typeof createActivationStore>;
 	instances: () => ReturnType<typeof createInstanceManager>;
 	zapo: () => ReturnType<typeof createZapoManager>;
+	clock?: () => number;
 	openStore?: typeof createAutomationStore;
 	connect?: typeof createAutomationBridge;
 };
@@ -46,6 +47,7 @@ export function createAutomationPortal({
 	activations,
 	instances,
 	zapo,
+	clock = Date.now,
 	openStore = createAutomationStore,
 	connect = createAutomationBridge,
 }: Dependencies) {
@@ -59,7 +61,8 @@ export function createAutomationPortal({
 		activations().customerZapo(actor(grant), grant.activationId);
 	const access = createAccessPolicy(
 		header => store().authenticate(header),
-		activation
+		activation,
+		clock
 	);
 	const { identify, active } = access;
 	const connections = createConnectionRegistry(grant => {
@@ -76,7 +79,7 @@ export function createAutomationPortal({
 		grant: AutomationGrant,
 		record: NonNullable<ReturnType<typeof activation>>
 	) => {
-		const aiEnabled = hasPaidAi(record.aiEnabled, record.paidThrough);
+		const aiEnabled = rights(record, clock()).ai;
 		const link = managed(grant);
 		if (link?.processName === 'kozz-zapo') {
 			// Keep the catalogue complete for the adopted bot and respect this plan's AI entitlement.

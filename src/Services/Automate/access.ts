@@ -1,3 +1,4 @@
+import { rights } from '../TenantActivation/subscription';
 import { AutomationError } from './error';
 import type { AutomationGrant } from './store';
 
@@ -12,10 +13,11 @@ export const paymentRequired = () =>
 
 export function createAccessPolicy<T extends { paidThrough?: number | null }>(
 	authenticate: (header?: string) => AutomationGrant | undefined,
-	activation: (grant: AutomationGrant) => T | null | undefined
+	activation: (grant: AutomationGrant) => T | null | undefined,
+	clock = Date.now
 ) {
 	const isActive = (record: T | null | undefined) =>
-		(record?.paidThrough ?? 0) > Date.now();
+		rights(record, clock()).automate;
 	const active = (grant: AutomationGrant) => isActive(activation(grant));
 	const rates = new Map<
 		string,

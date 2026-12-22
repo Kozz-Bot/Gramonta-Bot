@@ -3,7 +3,10 @@ import {
 	registerAutomatedModule,
 	startAutomationWorker,
 } from './Services/Automate/runtime';
-import { tenantAiAllowed } from './Services/TenantActivation/entitlements';
+import {
+	startWorkerAccess,
+	tenantAiAllowed,
+} from './Services/TenantActivation/entitlements';
 import {
 	tenantBoundaryName,
 	tenantCatalogue,
@@ -18,14 +21,13 @@ import { workerCommandIntegrations } from './Services/TenantActivation/command-i
 
 process.umask(0o077);
 const id = process.env.KOZZ_TENANT_ID;
-const paidThrough = Number(process.env.KOZZ_TENANT_PAID_THROUGH);
-if (!id || !Number.isSafeInteger(paidThrough) || paidThrough <= Date.now())
-	process.exit(0);
+const access = startWorkerAccess();
+if (!id || !access.allowed(Date.now())) process.exit(0);
 
 Object.assign(process.env, workerCommandIntegrations());
 
 setInterval(() => {
-	if (Date.now() >= paidThrough) process.exit(0);
+	if (!access.allowed(Date.now())) process.exit(0);
 }, 1000).unref();
 
 const starters = Object.values(tenantCatalogue);
@@ -34,6 +36,11 @@ if (tenantAiAllowed())
 for (const start of starters) {
 	const module = start();
 	if (!module) continue;
+	module.use(command => {
+		if (!access.allowed(Date.now(), module.name === 'ai'))
+			command.namedArgs = { ...command.namedArgs, abort: true };
+		return command;
+	});
 	module.use(useBans);
 	module.use(useGroupCommands);
 	module.use(useMute);

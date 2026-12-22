@@ -1,3 +1,4 @@
+import { connectRoot } from '../TenantActivation/storage';
 import http from 'node:http';
 import { lstatSync, unlinkSync } from 'node:fs';
 import { connect } from 'node:net';
@@ -25,10 +26,9 @@ function activationId() {
 	if (tenantId) return tenantId;
 	if (Date.now() < lastLookup + 2000) return legacyId;
 	try {
-		legacy ??= new DatabaseSync(
-			path.resolve('.runtime/tenant-activation/activations.sqlite'),
-			{ readOnly: true }
-		);
+		legacy ??= new DatabaseSync(path.join(connectRoot(), 'activations.sqlite'), {
+			readOnly: true,
+		});
 		const row = legacy
 			.prepare('SELECT activation_id FROM managed_zapo WHERE process_name = ?')
 			.get('kozz-zapo');
@@ -157,12 +157,7 @@ export function startAutomationWorker() {
 }
 
 export function executeOnTenant(id: string, command: Command, chatOnly = false) {
-	const socketPath = path.join(
-		'.runtime/tenant-activation/pairing',
-		id,
-		'bot',
-		workerSocket
-	);
+	const socketPath = path.join(connectRoot(), 'pairing', id, 'bot', workerSocket);
 	const body = JSON.stringify(command);
 	return new Promise<Awaited<ReturnType<typeof executeAutomatedCommand>>>(
 		(resolve, reject) => {

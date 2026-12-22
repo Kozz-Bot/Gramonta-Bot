@@ -37,7 +37,7 @@ async function listen(server) {
 	return `ws://127.0.0.1:${server.address().port}`;
 }
 
-async function setup(t, { realGateway = false } = {}) {
+async function setup(t, { realGateway = false, clock = Date.now } = {}) {
 	const root = fs.mkdtempSync(path.join(tmpdir(), 'kozz-automate-events-'));
 	const store = createAutomationStore(path.join(root, 'automate.sqlite'));
 	const cwd = process.cwd();
@@ -114,13 +114,15 @@ async function setup(t, { realGateway = false } = {}) {
 	const tokens = Object.fromEntries(
 		grants.map(grant => [grant.activationId, store.rotate(grant).token])
 	);
+	const expiry = { a: clock() + 60000, b: clock() + 120000 };
 	const portal = createAutomationPortal({
+		clock,
 		activations: () => ({
 			customerStatus: ({ id }, activationId) =>
 				grants.some(
 					grant => grant.activationId === activationId && grant.accountId === id
 				)
-					? { paidThrough: Date.now() + 60_000 }
+					? { paidThrough: expiry[activationId] }
 					: null,
 			customerZapo: () => null,
 		}),
@@ -175,6 +177,7 @@ async function setup(t, { realGateway = false } = {}) {
 		connect,
 		subscribe,
 		openBoundary,
+		expiry,
 		revoke: id => store.revoke(grants.find(grant => grant.activationId === id)),
 		publish(id, payload) {
 			for (const listener of streams.get(id)) listener(eventName, payload);
@@ -315,3 +318,23 @@ test(
 		assert.deepEqual(fast.ids(), ['fits', 'would-overflow', 'continued']);
 	}
 );
+
+test('an open stream loses access at expiry, renewal reconnects only that tenant', async t => {
+	let now = 100;
+	const { subscribe, publish, expiry } = await setup(t, { clock: () => now });
+	const a = await subscribe('a');
+	const b = await subscribe('b');
+	now = expiry.a;
+	const closed = once(a.ws, 'close', signal());
+	publish('a', { id: 'denied' });
+	publish('b', { id: 'allowed' });
+	assert.equal((await closed)[0], 1008);
+	await until(() => b.ids().length);
+	assert.deepEqual(a.ids(), []);
+	assert.deepEqual(b.ids(), ['allowed']);
+	expiry.a = now + 1000;
+	const renewed = await subscribe('a');
+	publish('a', { id: 'new' });
+	await until(() => renewed.ids().length);
+	assert.deepEqual(renewed.ids(), ['new']);
+});

@@ -1,3 +1,4 @@
+import { connectRoot, absolute } from './storage';
 import {
 	createHash,
 	randomBytes,
@@ -33,9 +34,10 @@ export const accountPassword = (value: unknown): value is string =>
 	typeof value === 'string' && value.length >= 12 && value.length <= 128;
 
 export const createAccountStore = (
-	file = path.resolve('.runtime/tenant-activation/accounts.sqlite'),
+	file = path.join(connectRoot(), 'accounts.sqlite'),
 	now = Date.now
 ) => {
+	absolute(file);
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 	fs.closeSync(fs.openSync(file, 'a', 0o600));
 	fs.chmodSync(file, 0o600);

@@ -1,3 +1,5 @@
+import { connectRoot, absolute, beginWrite, migrate } from '../TenantActivation/storage';
+import { assistantV1 } from './migrations';
 import { mkdirSync, openSync, closeSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -19,54 +21,15 @@ type StoredAction = TenantAction & { payload: string; origin: string };
 type Decision = Pick<TenantAction, 'status' | 'detail'>;
 
 export function createTenantAiStore(
-	file = path.resolve('.runtime/tenant-activation/assistant.sqlite'),
+	file = path.join(connectRoot(), 'assistant.sqlite'),
 	now = Date.now
 ) {
+	absolute(file);
 	mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 	closeSync(openSync(file, 'a', 0o600));
 	chmodSync(file, 0o600);
 	const db = new DatabaseSync(file);
-	db.exec(`
-		PRAGMA foreign_keys=ON;
-		PRAGMA busy_timeout=5000;
-		PRAGMA journal_mode=WAL;
-		CREATE TABLE IF NOT EXISTS mcp_clients (
-			id TEXT PRIMARY KEY, metadata TEXT NOT NULL, created INTEGER NOT NULL
-		) STRICT;
-		CREATE TABLE IF NOT EXISTS mcp_agents (
-			id TEXT PRIMARY KEY, client TEXT NOT NULL REFERENCES mcp_clients(id), account TEXT NOT NULL,
-			activation TEXT NOT NULL, name TEXT NOT NULL, callback TEXT NOT NULL, writes INTEGER NOT NULL,
-			created INTEGER NOT NULL, expires INTEGER NOT NULL
-		) STRICT;
-		CREATE INDEX IF NOT EXISTS mcp_agents_instance ON mcp_agents (account, activation, expires);
-		CREATE TABLE IF NOT EXISTS mcp_tokens (
-			digest TEXT PRIMARY KEY, agent TEXT NOT NULL REFERENCES mcp_agents(id) ON DELETE CASCADE,
-			kind TEXT NOT NULL, expires INTEGER NOT NULL
-		) STRICT;
-		CREATE TABLE IF NOT EXISTS actions (
-			id TEXT PRIMARY KEY, account TEXT NOT NULL, activation TEXT NOT NULL, origin TEXT NOT NULL,
-			source TEXT NOT NULL, kind TEXT NOT NULL, chat_id TEXT NOT NULL, preview TEXT NOT NULL,
-			payload TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL, detail TEXT, chat_name TEXT, hidden_at INTEGER
-		) STRICT;
-		CREATE INDEX IF NOT EXISTS actions_instance ON actions (account, activation, created);
-		CREATE TABLE IF NOT EXISTS saved_conversations (
-			id TEXT PRIMARY KEY, account TEXT NOT NULL, activation TEXT NOT NULL,
-			title TEXT NOT NULL, updated INTEGER NOT NULL
-		) STRICT;
-		CREATE INDEX IF NOT EXISTS saved_conversations_instance ON saved_conversations (account, activation, updated);
-		CREATE TABLE IF NOT EXISTS saved_messages (
-			sequence INTEGER PRIMARY KEY, conversation TEXT NOT NULL REFERENCES saved_conversations(id),
-			role TEXT NOT NULL CHECK (role IN ('user', 'assistant')), content TEXT NOT NULL
-		) STRICT;
-		CREATE INDEX IF NOT EXISTS saved_messages_conversation ON saved_messages (conversation, sequence);
-	`);
-	transaction(() => {
-		const columns = db.prepare('PRAGMA table_info(actions)').all();
-		if (!columns.some(column => column.name === 'chat_name'))
-			db.exec('ALTER TABLE actions ADD COLUMN chat_name TEXT');
-		if (!columns.some(column => column.name === 'hidden_at'))
-			db.exec('ALTER TABLE actions ADD COLUMN hidden_at INTEGER');
-	});
+	migrate(db, [assistantV1], true);
 	const statement = (sql: string) => db.prepare(sql);
 	const addClient = statement('INSERT INTO mcp_clients VALUES (?, ?, ?)');
 	const findClient = statement('SELECT metadata FROM mcp_clients WHERE id=?');
@@ -151,7 +114,7 @@ export function createTenantAiStore(
 	const sweepAgents = statement('DELETE FROM mcp_agents WHERE expires <= ?');
 
 	function transaction<T>(perform: () => T) {
-		db.exec('BEGIN IMMEDIATE');
+		beginWrite(db);
 		try {
 			const result = perform();
 			db.exec('COMMIT');
@@ -191,6 +154,7 @@ export function createTenantAiStore(
 				: action.status,
 	});
 	return {
+		close: () => db.close(),
 		register(client: Client) {
 			expireClients.run(now() - day);
 			if (Number(countClients.get()?.count) >= 2000) return null;

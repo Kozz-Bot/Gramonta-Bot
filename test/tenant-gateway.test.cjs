@@ -103,12 +103,27 @@ test(
 				GATEWAY_URL: address,
 				KOZZ_NAMESPACE: namespace,
 				KOZZ_TENANT_ID: id,
+				KOZZ_TENANT_REVISION: '1',
+				KOZZ_CONNECT_DATA_DIR: path.join(root, '.runtime/tenant-activation'),
 				KOZZ_TENANT_NUMBER: aiEnabled ? '+12025550110' : '+12025550111',
 				KOZZ_TENANT_PAID_THROUGH: String(Date.now() + 60_000),
 				KOZZ_TENANT_AI_ENABLED: String(aiEnabled),
 				FUELIX_BASE_URL: fuelUrl,
 				FUELIX_API_KEY: 'mock-fuel-key',
 			};
+			const db = new (require('node:sqlite').DatabaseSync)(
+				path.join(workerEnv.KOZZ_CONNECT_DATA_DIR, 'activations.sqlite')
+			);
+			db.exec(
+				'CREATE TABLE IF NOT EXISTS activation_requests (id, whatsapp_number, ai_enabled, paid_through, approved_at, archived_at, revision); CREATE TABLE IF NOT EXISTS managed_zapo (activation_id)'
+			);
+			db.prepare('INSERT INTO activation_requests VALUES (?,?,?,?,1,NULL,1)').run(
+				id,
+				workerEnv.KOZZ_TENANT_NUMBER,
+				Number(aiEnabled),
+				Number(workerEnv.KOZZ_TENANT_PAID_THROUGH)
+			);
+			db.close();
 			let child;
 			function launch() {
 				child = start(app, cwd, workerEnv);
@@ -186,7 +201,10 @@ test(
 				},
 			};
 		}
-		const [base, ai] = await Promise.all([tenant('base', false), tenant('ai', true)]);
+		const [base, ai] = await Promise.all([
+			tenant('base', false),
+			tenant('ai', true),
+		]);
 		const { socket: a } = base;
 		const { socket: b } = ai;
 		const replies = new Map([
@@ -530,7 +548,9 @@ test(
 		assert.equal(replies.get(a).length, baseReplyCount);
 
 		async function ping(socket, id) {
-			const reply = once(socket, 'reply_with_text', { signal: AbortSignal.timeout(5_000) });
+			const reply = once(socket, 'reply_with_text', {
+				signal: AbortSignal.timeout(5_000),
+			});
 			const from = '22@lid'; // Independent participant, not subject to the earlier !ping cooldown.
 			socket.emit('message', {
 				...input,

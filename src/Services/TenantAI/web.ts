@@ -1,3 +1,6 @@
+import { rights } from '../TenantActivation/subscription';
+import { connectRoot } from '../TenantActivation/storage';
+import path from 'node:path';
 import { createRoutines, type Config } from './routines';
 import { definitions } from './tools';
 import express from 'express';
@@ -29,6 +32,7 @@ type Dependencies = {
 	automation: AutomationPortal;
 	listInstances: (id: string) => InstanceDetails[];
 	activeSession: (token: string, id: string) => boolean;
+	clock?: () => number;
 	complete?: Completion;
 	modelAvailable?: () => boolean;
 };
@@ -51,6 +55,7 @@ export function createTenantAiPortal({
 	listInstances,
 	activeSession,
 	complete,
+	clock = Date.now,
 	modelAvailable = () => Boolean(process.env.FUELIX_API_KEY),
 }: Dependencies) {
 	let database: ReturnType<typeof createTenantAiStore> | undefined;
@@ -66,7 +71,7 @@ export function createTenantAiPortal({
 	const bind = (grant: AutomationGrant) => {
 		const access = automation.tenantAccess(grant);
 		const record = access.record();
-		if (!record.aiEnabled)
+		if (!rights(record, clock()).assistant)
 			throw new AutomationError(
 				403,
 				'O adicional de IA precisa estar ativo nesta instância.',
@@ -379,7 +384,7 @@ export function createTenantAiPortal({
 	let scheduler: ReturnType<typeof createRoutines> | undefined;
 	const routines = () =>
 		(scheduler ??= createRoutines(
-			'.runtime/tenant-activation/routines.sqlite',
+			path.join(connectRoot(), 'routines.sqlite'),
 			async (key, c, id, chats, actions) => {
 				const [accountId, activationId] = JSON.parse(key);
 				const grant = { accountId, activationId };

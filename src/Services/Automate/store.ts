@@ -1,3 +1,4 @@
+import { connectRoot, absolute } from '../TenantActivation/storage';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs';
 import path from 'node:path';
@@ -6,12 +7,10 @@ import { createRequestRepository } from './request-repository';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 export type AutomationGrant = { activationId: string; accountId: string };
-export const automationFile = () =>
-	process.env.KOZZ_TENANT_ID
-		? path.resolve('../../../automate.sqlite')
-		: path.resolve('.runtime/tenant-activation/automate.sqlite');
+export const automationFile = () => path.join(connectRoot(), 'automate.sqlite');
 
 export function createAutomationStore(file = automationFile(), clock = Date.now) {
+	absolute(file);
 	mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 	closeSync(openSync(file, 'a', 0o600));
 	chmodSync(file, 0o600);
