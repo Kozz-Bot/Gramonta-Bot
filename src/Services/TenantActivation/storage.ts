@@ -12,6 +12,17 @@ export function absolute(value: string) {
 	return value;
 }
 
+// Linux sockaddr_un has 108 bytes including the trailing NUL. Preserve the
+// configured directory and shorten only the address passed to the socket API.
+export function unixAddress(file: string) {
+	absolute(file);
+	if (Buffer.byteLength(file) <= 107) return file;
+	const relative = path.relative(process.cwd(), file);
+	if (!relative || Buffer.byteLength(relative) > 107)
+		throw new Error('Caminho do socket local muito longo.');
+	return relative;
+}
+
 export function connectRoot(env = process.env) {
 	if (env.KOZZ_CONNECT_DATA_DIR !== undefined)
 		return absolute(env.KOZZ_CONNECT_DATA_DIR);

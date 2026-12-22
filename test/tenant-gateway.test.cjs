@@ -22,7 +22,10 @@ test(
 	'the private gateway delivers commands to two independently running tenant bots',
 	{ timeout: 35_000 },
 	async t => {
-		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kozz-connect-routing-'));
+		// Force an absolute socket path longer than sockaddr_un even under /tmp.
+		const root = fs.mkdtempSync(
+			path.join(os.tmpdir(), 'kozz-connect-routing-' + 'x'.repeat(64))
+		);
 		const originalDir = process.cwd();
 		const app = path.resolve(__dirname, '../dist/tenant-worker.js');
 		const gateway = path.resolve(

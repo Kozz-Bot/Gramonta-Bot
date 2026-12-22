@@ -1,4 +1,4 @@
-import { connectRoot } from '../TenantActivation/storage';
+import { connectRoot, unixAddress } from '../TenantActivation/storage';
 import http from 'node:http';
 import { lstatSync, unlinkSync } from 'node:fs';
 import { connect } from 'node:net';
@@ -157,7 +157,9 @@ export function startAutomationWorker() {
 }
 
 export function executeOnTenant(id: string, command: Command, chatOnly = false) {
-	const socketPath = path.join(connectRoot(), 'pairing', id, 'bot', workerSocket);
+	const socketPath = unixAddress(
+		path.join(connectRoot(), 'pairing', id, 'bot', workerSocket)
+	);
 	const body = JSON.stringify(command);
 	return new Promise<Awaited<ReturnType<typeof executeAutomatedCommand>>>(
 		(resolve, reject) => {

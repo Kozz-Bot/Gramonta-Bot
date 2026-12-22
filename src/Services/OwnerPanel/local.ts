@@ -3,15 +3,11 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import http from 'node:http';
 import type express from 'express';
-import { connectRoot } from '../TenantActivation/storage';
+import { connectRoot, unixAddress } from '../TenantActivation/storage';
 
 type Role = 'scheduler' | 'bot';
-export const socketPath = (role: Role) => {
-	const file = path.join(connectRoot(), role + '.sock');
-	if (Buffer.byteLength(file) > 106)
-		throw new Error('Caminho do socket local muito longo.');
-	return file;
-};
+export const socketPath = (role: Role) =>
+	unixAddress(path.join(connectRoot(), role + '.sock'));
 
 // A dedicated SQLite file keeps the kernel lock separate from application writes.
 // A crash releases the lock. Only its holder may remove an abandoned socket.
