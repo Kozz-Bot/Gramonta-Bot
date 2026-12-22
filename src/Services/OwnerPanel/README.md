@@ -4,7 +4,7 @@ A conta do cliente abre em `/wpp/`, na origem **HTTPS** gerenciada pela
 infraestrutura. O painel React abre em `/wpp/conta/` e reúne as funções do cliente
 e do proprietário.
 `/wpp` redireciona para `/wpp/`. O API Gateway da porta 8000 encaminha a rota
-para `127.0.0.1:4890`. O painel executa dentro do processo existente `kozz-bot`;
+por padrão para `127.0.0.1:4890`. No modo padrão, o painel executa dentro do processo existente `kozz-bot`;
 não há outro processo PM2 nem porta pública nova. A porta interna pode ser
 alterada com `WPP_PANEL_PORT`, mantendo o destino do proxy correspondente.
 
@@ -573,3 +573,56 @@ simulados em loopback. Verifica o redirecionamento, rotas HTTP de conta e do
 runtime, discovery OAuth e o WebSocket do Automate com o seletor ligado e
 desligado. As rotas de conta voltam ao legado quando a opção é desligada.
 O teste não carrega rotas privadas nem altera o proxy/PM2 em produção.
+
+### Painel completo e agendador independentes
+
+A matriz acima descreve o seletor parcial `KOZZ_API_ENABLED`. Para a troca
+completa, use o mesmo build e diretório de trabalho do Gramonta em todos os
+processos. A raiz de dados do Connect deve ser local, do usuário do serviço,
+com modo 0700 e caminho curto para sockets Unix. Mantenha as sessões ZAPO
+e o restante de `.runtime` nos locais existentes. Use a mesma origem MCP,
+identidade do proprietário e configurações de integração em cada consumidor.
+
+| Estado ou operação | Quem mantém | Como atravessa o processo |
+| --- | --- | --- |
+| Conta, login, papéis e gestão | Painel e bancos do Connect | Consulta da sessão e autorização por requisição. O CSRF é vinculado à sessão e à origem. |
+| REST, WebSocket e assistente dos clientes | Painel | Bridges por instância e execução pelo socket do worker. As conexões, conversas em memória e autorizações OAuth pendentes pertencem ao processo que as abriu. |
+| Catálogo, handlers e comandos da instância adotada | Bot | Catálogo publicado por substituição atômica. O socket privado `bot.sock` recebe a ativação e o comando com o remetente Automate, revalida o vínculo e devolve o resultado do handler. |
+| OwnerAI e OwnerMCP | Bot | O painel encaminha as rotas privadas com cookie, origem, CSRF e autorização ao mesmo executor. Socket da IA, histórico, aprovações, delegações, políticas e sessões em memória permanecem juntos. Durante uma queda essas ações podem responder 503. Confira o destino antes de repetir uma ação incerta. |
+| Rotinas e pareamento do Connect | Agendador | A trava SQLite exclusiva precede a recuperação. O socket `scheduler.sock` recebe alterações e execuções manuais de rotinas com a sessão original. O encerramento aguarda tarefas em curso. As tarefas próprias dos handlers continuam no bot. |
+
+#### Ativação em duas mudanças
+
+1. Prepare backup consistente, suspenda escritas na troca de build e confirme
+   que nenhum agendador de versão antiga sobreviverá à atualização. Versões
+   anteriores não conhecem a trava. Suba o bot com `KOZZ_BOT_PANEL=bridge`
+   e `KOZZ_SCHEDULER=embedded`. Ele mantém a porta antiga e publica o
+   executor privado. Sem opções, o modo padrão permanece `embedded`.
+2. Execute `node dist/connect-panel.js` em loopback. O padrão é
+   `KOZZ_PANEL_PORT=4892` e `KOZZ_PANEL_MODE=preview`. Confira a página
+   e os assets. A prévia bloqueia operações e não instala o WebSocket.
+   Reinicie só o painel com `KOZZ_PANEL_MODE=live` para testar a API.
+3. No API-Gateway, preserve o arquivo local de rotas, conforme o modelo
+   `src/Router/routes.example.ts`. Mantenha `KOZZ_API_ENABLED=false` e
+   configure `KOZZ_PANEL_PORT=4892` no ambiente da borda. Recarregue a borda.
+   HTTP, descoberta OAuth e upgrade do Automate devem seguir o mesmo destino.
+   Verifique cookie, gestão, REST, eventos e MCP. Mantenha o agendador antigo.
+4. Em uma janela distinta, encerre o bot com tempo para drenar os ciclos e
+   retorne com `KOZZ_BOT_PANEL=bridge` e `KOZZ_SCHEDULER=off`. Depois da
+   saída do executor de tarefas anterior, inicie `node dist/connect-scheduler.js`
+   com `KOZZ_SCHEDULER=standalone` somente nesse processo. Verifique a fila
+   e o histórico por ocorrência. Uma segunda partida deve falhar por trava.
+   Após encerrar a janela de reversão, `KOZZ_BOT_PANEL=executor` permite
+   retirar o HTTP do bot mantendo o socket privado.
+5. Para voltar a rota enquanto o modo bridge está ativo, retire
+   `KOZZ_PANEL_PORT` da borda e recarregue somente o API-Gateway. Se o
+   listener anterior já foi retirado, restaure o modo bridge primeiro.
+   Restabeleça streams e refaça autorizações pendentes. Para voltar o
+   agendador, pare o independente com SIGTERM, aguarde a saída e confira
+   ações incertas antes de reativar `embedded`. Preserve o histórico de
+   idempotência. Nunca apague a trava para forçar uma segunda partida.
+
+A prova integrada usa `node --test test/integration/connect.test.cjs`
+após compilar os dois projetos. Para um checkout de revisão, aponte
+`KOZZ_TEST_EDGE_BUILD` para o caminho absoluto do `dist` da borda.
+O teste usa contas descartáveis, transporte simulado e portas efêmeras.

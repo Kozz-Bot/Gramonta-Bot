@@ -1,3 +1,4 @@
+import type { Execution } from '../OwnerPanel/execution';
 import { createConnectServices } from './services';
 import { rights } from './subscription';
 import express from 'express';
@@ -80,9 +81,9 @@ const activationError = (error: unknown, res: express.Response) => {
 	return res.status(status).json({ error: error.message });
 };
 
-export const createTenantPortal = () => {
+export const createTenantPortal = (execution?: Execution) => {
 	const { accounts, activations, connectionFor, automation, listInstances, assistant,
-		retry, listProcesses, restart, processPairingQueue } = createConnectServices(instanceDetails);
+		retry, listProcesses, restart, processPairingQueue } = createConnectServices(instanceDetails, execution);
 	const accountRole = (id: string): AccountRole =>
 		id === configuredOwnerAccountId() ? 'owner' : 'customer';
 	const browserAccount = (req: express.Request) => {

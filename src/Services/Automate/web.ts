@@ -29,7 +29,7 @@ import {
 	validLimit,
 	validMessage,
 } from './operations';
-import { runtimeCatalog } from './runtime';
+import { embedded, type Execution } from '../OwnerPanel/execution';
 import { createAutomationStore, type AutomationGrant } from './store';
 import { createCommandMedia } from './command-media';
 
@@ -38,6 +38,7 @@ type Dependencies = {
 	instances: () => ReturnType<typeof createInstanceManager>;
 	zapo: () => ReturnType<typeof createZapoManager>;
 	clock?: () => number;
+	execution?: Execution;
 	openStore?: typeof createAutomationStore;
 	connect?: typeof createAutomationBridge;
 };
@@ -48,6 +49,7 @@ export function createAutomationPortal({
 	instances,
 	zapo,
 	clock = Date.now,
+	execution = embedded,
 	openStore = createAutomationStore,
 	connect = createAutomationBridge,
 }: Dependencies) {
@@ -83,11 +85,11 @@ export function createAutomationPortal({
 		const link = managed(grant);
 		if (link?.processName === 'kozz-zapo') {
 			// Keep the catalogue complete for the adopted bot and respect this plan's AI entitlement.
-			return runtimeCatalog().filter(item => item.name !== 'ai' || aiEnabled);
+			return execution.catalog().filter(item => item.name !== 'ai' || aiEnabled);
 		}
 		if (link) return [];
 		const legacyMethods = new Map(
-			runtimeCatalog().map(item => [item.name, item.methods])
+			execution.catalog().map(item => [item.name, item.methods])
 		);
 		const commands = tenantCommands.map(name => ({
 			name,
@@ -334,7 +336,7 @@ export function createAutomationPortal({
 			) {
 				const { target, bridge } = await connection();
 				return runCommand(
-					grant.activationId,
+					grant, execution,
 					target,
 					bridge,
 					input,

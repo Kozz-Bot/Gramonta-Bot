@@ -11,7 +11,9 @@ import {
 	type AutomationTarget,
 } from './bridge';
 import { assertChatMethod } from '../ChatCommands/policy';
-import { executeAutomatedCommand, executeOnTenant } from './runtime';
+import type { Execution } from '../OwnerPanel/execution';
+import type { AutomationGrant } from './store';
+import { executeOnTenant } from './runtime';
 
 type Boundaries = { id: string; boundary: { name: string } }[];
 type RoutedCommand = Pick<
@@ -89,7 +91,8 @@ export function parseCommandInput(input: any) {
 }
 
 export async function runCommand(
-	id: string,
+	grant: AutomationGrant,
+	execution: Execution,
 	target: AutomationTarget,
 	bridge: AutomationBridge,
 	input: ReturnType<typeof parseCommandInput>,
@@ -193,8 +196,8 @@ export async function runCommand(
 	};
 	const result = await (
 		target.legacy
-			? executeAutomatedCommand(command, chatOnly)
-			: executeOnTenant(id, command, chatOnly)
+			? execution.run(grant, command, chatOnly)
+			: executeOnTenant(grant.activationId, command, chatOnly)
 	).catch(() => {
 		throw new AutomationError(
 			504,

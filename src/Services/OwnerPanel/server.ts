@@ -1,3 +1,6 @@
+import { ownerRoute, routineRoute, relay, socketPath } from './local';
+import { remote, serveBot } from './execution';
+import { startScheduler } from './scheduler';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -110,7 +113,8 @@ const recentAudit = () => {
 };
 export const createOwnerPanelApp = (
 	tenantPortal = createTenantPortal(),
-	requesterFactory?: Parameters<typeof panelWorkspace>[3]
+	requesterFactory?: Parameters<typeof panelWorkspace>[3],
+	options: { remoteOwner?: boolean; remoteRoutines?: boolean; preview?: boolean } = {}
 ) => {
 	const app = express();
 	const ownerAccount = (req: express.Request) => {
@@ -134,6 +138,13 @@ export const createOwnerPanelApp = (
 				"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
 			'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 		});
+		next();
+	});
+	app.use((req,res,next) => {
+		if (options.preview && (req.method !== 'GET' || !/^\/(?:$|conta\/$|cliente\.html$|login\.(?:css|js)$|assinaturas\.css$|painel-assets\/)/.test(req.path)))
+			return res.status(503).json({error:'Painel em validação.'});
+		if(options.remoteOwner && ownerRoute(req.path)) return relay('bot',req,res);
+		if(options.remoteRoutines && routineRoute(req)) return relay('scheduler',req,res);
 		next();
 	});
 	app.use('/automate/v1', tenantPortal.automation.api);
@@ -513,33 +524,74 @@ export const createOwnerPanelApp = (
 	);
 	return app;
 };
-export const startOwnerPanel = () => {
-	const port = Number(process.env.WPP_PANEL_PORT || 4890);
-	const tenantPortal = createTenantPortal();
-	let worker: ReturnType<typeof setInterval> | undefined;
-	const tick = () => {
-		void tenantPortal.assistant
-			.tickRoutines()
-			.catch(() => console.warn('[Kozz] Falha ao verificar rotinas.'));
-		void tenantPortal
-			.processPairingQueue()
-			.catch(() =>
-				console.warn('[Kozz] Não foi possível consultar a fila de pareamento.')
-			);
-	};
-	const server = createOwnerPanelApp(tenantPortal).listen(port, '127.0.0.1', () => {
-		console.log(
-			`[OwnerPanel] ouvindo em 127.0.0.1:${port}; acesso externo via /wpp/`
-		);
-		tenantPortal.assistant.recoverRoutines();
-		tick();
-		worker = setInterval(tick, 15_000);
-		worker.unref();
+
+type Portal = ReturnType<typeof createTenantPortal>;
+
+export function listenPanel(
+	port: number,
+	portal: Portal,
+	standalone: boolean,
+	preview = false
+) {
+	if (!Number.isInteger(port) || port < 0 || port > 65535)
+		throw Error('Porta de painel inválida.');
+	const app = createOwnerPanelApp(portal, undefined, {
+		remoteOwner: standalone,
+		remoteRoutines: true,
+		preview,
 	});
-	tenantPortal.automation.attach(server);
-	server.once('close', () => clearInterval(worker));
-	server.on('error', () =>
-		console.error('[OwnerPanel] Não foi possível iniciar o painel.')
-	);
+	const server = app.listen(port, '127.0.0.1');
+	if (!preview) portal.automation.attach(server);
 	return server;
-};
+}
+
+export function schedule(portal: Portal) {
+	const app = express();
+	app.use((req, res, next) => (routineRoute(req) ? next() : res.sendStatus(404)));
+	app.use(createOwnerPanelApp(portal));
+	const stop = startScheduler(portal);
+	const server = app.listen(socketPath('scheduler'));
+	return () =>
+		stop(
+			new Promise<void>(resolve => server.close(() => resolve())).then(() =>
+				portal.assistant.drainManual()
+			)
+		);
+}
+
+export function startOwnerPanel() {
+	const mode = process.env.KOZZ_BOT_PANEL ?? 'embedded';
+	if (!['embedded', 'bridge', 'executor'].includes(mode))
+		throw Error('KOZZ_BOT_PANEL inválido.');
+	const scheduler =
+		process.env.KOZZ_SCHEDULER ?? (mode === 'executor' ? 'off' : 'embedded');
+	if (!['embedded', 'off'].includes(scheduler))
+		throw Error('KOZZ_SCHEDULER inválido.');
+	const portal = createTenantPortal();
+	const executor =
+		mode === 'embedded' ? undefined : serveBot(createOwnerPanelApp(portal));
+	const http =
+		mode === 'executor'
+			? undefined
+			: listenPanel(Number(process.env.WPP_PANEL_PORT || 4890), portal, false);
+	const listener = http ?? executor!;
+	if (scheduler === 'embedded') {
+		listener.once('listening', () => {
+			const stop = schedule(portal);
+			let draining: Promise<void> | undefined;
+			const shutdown = () => {
+				draining ??= stop();
+				return draining;
+			};
+			listener.once('close', () => void shutdown());
+			const terminate = () => void shutdown().then(() => process.exit(0));
+			process.once('SIGTERM', terminate);
+			process.once('SIGINT', terminate);
+		});
+	}
+	return listener;
+}
+
+export function startStandalonePanel(port: number, preview = true) {
+	return listenPanel(port, createTenantPortal(remote), true, preview);
+}

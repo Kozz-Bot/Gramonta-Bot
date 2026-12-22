@@ -48,7 +48,7 @@ snapshot() {
 	while IFS= read -r -d '' file; do
 		# Copy the public edge implementation, never the host's route configuration.
 		if [[ $package == ../API-Gateway ]]; then
-			case "$file" in package.json|package-lock.json|tsconfig.json|src/index.ts|src/server.ts|src/Proxy/index.ts) ;; *) continue ;; esac
+			case "$file" in package.json|package-lock.json|tsconfig.json|src/index.ts|src/server.ts|src/connect.ts|src/Router/routes.example.ts|src/Proxy/index.ts) ;; *) continue ;; esac
 		fi
 		allowed "$file" || continue
 		[[ -f $source/$file && ! -L $source/$file ]] || continue
@@ -135,12 +135,9 @@ node_suite() {
 (
 	cd ../API-Gateway
 	mkdir -p src/Router
-	cat >src/Router/routes.ts <<'ROUTES'
-import type { ProxyRoute } from '../Proxy';
-// Runtime routes are supplied by the host. Integration tests inject loopback routes.
-export const ROUTES: ProxyRoute[] = [];
-ROUTES
+	cp src/Router/routes.example.ts src/Router/routes.ts
 	npm_ci
 	npm_run build -- --noEmitOnError
 )
+(cd "$app" && node_suite connect-split 2 test/integration/connect.test.cjs)
 (cd instances/kozz-api && npm_ci && node_suite kozz-api 3 test/*.test.cjs)

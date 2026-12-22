@@ -379,6 +379,7 @@ export function createTenantAiPortal({
 		})
 	);
 
+	const manual = new Set<Promise<boolean>>();
 	const routineKey = (g: AutomationGrant) =>
 		JSON.stringify([g.accountId, g.activationId]);
 	let scheduler: ReturnType<typeof createRoutines> | undefined;
@@ -470,7 +471,8 @@ export function createTenantAiPortal({
 					await task;
 					throw invalid('Rotina indisponível.');
 				}
-				void task.catch(() =>
+				manual.add(task);
+				void task.finally(()=>manual.delete(task)).catch(() =>
 					console.warn('[Kozz] Falha ao persistir execução manual.')
 				);
 				res.status(202).json(claimed);
@@ -728,6 +730,7 @@ export function createTenantAiPortal({
 		})
 	);
 	return {
+		drainManual: () => Promise.allSettled(manual),
 		recoverRoutines: () => routines().recover(),
 		tickRoutines: () => routines().tick(),
 		customer,

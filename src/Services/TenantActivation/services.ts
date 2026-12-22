@@ -1,3 +1,4 @@
+import type { Execution } from '../OwnerPanel/execution';
 import { observe } from './pm2';
 import { createTenantAiPortal } from '../TenantAI/web';
 import { createAutomationPortal } from '../Automate/web';
@@ -12,7 +13,7 @@ type Activation = NonNullable<
 	ReturnType<ReturnType<typeof createActivationStore>['customerStatus']>
 >;
 export function createConnectServices(
-	instanceDetails: (record: Activation, now: number) => InstanceDetails
+	instanceDetails: (record: Activation, now: number) => InstanceDetails, execution?: Execution
 ) {
 	let accountStore: ReturnType<typeof createAccountStore> | undefined;
 	let activationStore: ReturnType<typeof createActivationStore> | undefined;
@@ -28,7 +29,7 @@ export function createConnectServices(
 		(await zapo().customer(accountId, id)) ??
 		(await instances().customer(accountId, id)) ??
 		pairing().customerState(accountId, id);
-	const automation = createAutomationPortal({ activations, instances, zapo });
+	const automation = createAutomationPortal({ activations, instances, zapo, execution });
 	const listInstances = (accountId: string) => {
 		const now = Date.now();
 		return activations()

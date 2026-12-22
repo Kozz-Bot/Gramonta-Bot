@@ -123,7 +123,8 @@ export function panelWorkspace(
 	const session: PanelSession = {
 		id,
 		accountId: account.id,
-		csrf: randomBytes(32).toString('hex'),
+		// Both HTTP and the private executor revalidate the same account session.
+		csrf: createHmac('sha256', account.sessionId).update('panel-csrf/v1:'+origin).digest('hex'),
 		expiresAt: account.expiresAt,
 		selfChatId,
 		busy: false,
