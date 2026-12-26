@@ -138,11 +138,15 @@ test('Stripe Checkout through authenticated HTTP and signed webhooks controls pr
 	const state = () => store.operatorInstance(admin, id);
 	const route = `activations/${id}/stripe/`;
 	const checkout = () => request(route + 'checkout', {}, owner);
+	const remove = (target = id, revision = state().revision, cookie = owner) =>
+		request(`activations/${target}/remove`, { revision }, cookie);
 	assert.equal((await request(route + 'checkout', {})).status, 401);
 	assert.equal((await request(route + 'checkout', {}, other)).status, 404);
 	const starts = await Promise.all([checkout(), checkout()]);
 	for (const response of starts) assert.equal((await response.json()).url, 'https://checkout.stripe.com/test');
 	assert.equal(creations, 1);
+	assert.equal(store.controls(admin, id).removeBlockedReason, 'checkout');
+	assert.equal((await remove()).status, 409);
 	assert.throws(() => store.activateFree(admin, id, state().revision), {code:'billing_conflict'});
 	assert.throws(() => store.activateFree(admin, competing.id, store.operatorInstance(admin, competing.id).revision), {code:'billing_conflict'});
 	assert.equal((await request(`activations/${competing.id}/stripe/checkout`, {}, other)).status, 409);
@@ -222,6 +226,12 @@ test('Stripe Checkout through authenticated HTTP and signed webhooks controls pr
 	assert.equal(state().paidThrough, (start + month) * 1000);
 	assert.equal(store.listProvisioningQueue(admin).length, 1);
 	const active = state();
+	const activeAttempt = store.stripe.current(id);
+	assert.equal(store.controls(admin, id).removeBlockedReason, 'subscription');
+	assert.throws(() => store.removeInstance(admin, id, active.revision), { code: 'billing_conflict' });
+	assert.equal((await remove()).status, 409);
+	assert.deepEqual(state(), active);
+	assert.deepEqual(store.stripe.current(id), activeAttempt);
 	const claim = store.claimPairing(admin, id, false);
 	assert.ok(claim);
 	store.markPairingStarted(admin, id, claim.lease);
@@ -270,6 +280,8 @@ test('Stripe Checkout through authenticated HTTP and signed webhooks controls pr
 	subscription.status = 'canceled';
 	assert.equal((await webhook('customer.subscription.deleted', subscription)).status, 204);
 	assert.equal(state().paidThrough, (start + 2 * month) * 1000);
+	assert.equal(store.controls(admin, id).removeBlockedReason, 'paid_period');
+	assert.equal((await remove()).status, 409);
 	assert.deepEqual(pairing(), pairedBefore);
 	assert.equal(worker.allowed(Date.now(), true), false);
 	const renewedWorker = launch(state());
@@ -323,4 +335,19 @@ test('Stripe Checkout through authenticated HTTP and signed webhooks controls pr
 	assert.equal(creations, before);
 	assert.equal(store.listProvisioningQueue(admin).filter(job => job.activationId === free.id).length, 1);
 	assert.ok(store.operatorArchive(admin, free.id, granted.revision, true).archivedAt);
+
+	// After the paid period ends, removal may win the race with automatic archival.
+	// Only the fixture's paid deadline changes; cancellation came from the webhook.
+	const closed = store.stripe.current(next);
+	assert.equal(closed.canceled, 1);
+	assert.notEqual(closed.closedAt, null);
+	db.prepare('UPDATE activation_requests SET paid_through = ? WHERE id = ?').run(Date.now() - 1, next);
+	const ended = store.controls(customer, next);
+	assert.equal(ended.canRemove, true);
+	assert.equal(ended.removeBlockedReason, null);
+	assert.equal((await remove(next, ended.revision, other)).status, 404);
+	assert.equal((await remove(next, ended.revision, owner)).status, 200);
+	assert.equal((await request('activations/' + next, null, owner)).status, 404);
+	assert.deepEqual(store.stripe.current(next), closed);
+	assert.equal(cancellations, 1);
 });

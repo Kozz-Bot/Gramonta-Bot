@@ -349,6 +349,9 @@ test('the configured account manages legacy activation and an approved owner num
 	assert.equal((await anotherInstance(replacement.id)).status, 404);
 	assert.equal((await write(adminRecords + '/' + replacement.id + '/restore', { revision: hidden.revision })).status, 200);
 	assert.equal((await anotherInstance(replacement.id)).status, 200);
+	assert.equal((await detailAdmin(replacement.id)).controls.removeBlockedReason, 'paid_period');
+	assert.equal((await write(adminRecords + '/' + replacement.id + '/remove', { revision: hidden.revision + 1 })).status, 409);
+	assert.equal((await anotherInstance(replacement.id)).status, 200);
 	const complimentary = await write(adminRecords, {
 		email: 'outra@example.invalid', number: '+5511000000015', aiEnabled: true,
 	});
@@ -383,9 +386,71 @@ test('the configured account manages legacy activation and an approved owner num
 	assert.equal(newDetails.complimentary, true);
 	const remove = '/conta/api/activations/' + newId + '/remove';
 	const body = { revision: newDetails.controls.revision };
+	assert.equal(newDetails.controls.canRemove, true);
 	assert.equal((await request(remove, body, owner)).status, 404);
+	assert.equal((await request(remove, { revision: body.revision + 1 }, anotherCookie)).status, 409);
 	assert.equal((await request(remove, body, anotherCookie)).status, 200);
 	assert.equal((await anotherInstance(newId)).status, 404);
+
+	const { createActivationStore, operatorPageSize } = require(path.join(appBuild, 'Services/TenantActivation/store'));
+	const at = Date.now();
+	let now = at;
+	const store = createActivationStore(undefined, () => now);
+	t.after(() => store.close());
+	const actor = { role: 'operator', id: 'pagination-fixture' };
+	const { createAccountStore } = require(path.join(appBuild, 'Services/TenantActivation/accounts'));
+	const accounts = createAccountStore();
+	const fixtures = [];
+	try {
+		const firstAccount = await accounts.create('pagination-first@example.invalid', 'synthetic password');
+		const secondAccount = await accounts.create('pagination-second@example.invalid', 'synthetic password');
+		for (let index = 0; index < operatorPageSize + 2; index++) {
+			// Two accounts may have distinct pending requests for the same number.
+			const account = index === operatorPageSize + 1 ? secondAccount : firstAccount;
+			const number = '+1202555' + (100 + (index % (operatorPageSize + 1))).toString().padStart(4, '0');
+			fixtures.push(store.operatorCreate(actor, account.id, number, true));
+		}
+		now++;
+		const list = adminRecords + '?filter=pending&q=pagination-';
+		const page = async (params = '') => {
+			const response = await request(list + params, undefined, owner);
+			assert.equal(response.status, 200);
+			return response.json();
+		};
+		const ordered = fixtures.map(item => item.id).sort();
+		const first = await page();
+		assert.deepEqual(first.records.map(item => item.id), ordered.slice(0, operatorPageSize));
+		assert.equal(first.nextOffset, operatorPageSize);
+		assert.equal(first.nextCursor, ordered[operatorPageSize - 1]);
+		assert.deepEqual((await page('&offset=' + first.nextOffset)).records.map(item => item.id), ordered.slice(operatorPageSize));
+
+		const inserted = store.operatorCreate(actor, firstAccount.id, '+12025550199', true);
+		const shifted = await page('&offset=' + first.nextOffset);
+		assert.equal(shifted.records[0].id, first.nextCursor);
+		const cursor = '&after=' + first.nextCursor;
+		const afterInsertion = await page(cursor);
+		assert.deepEqual(afterInsertion.records.map(item => item.id), ordered.slice(operatorPageSize));
+		assert.equal(afterInsertion.nextCursor, null);
+		assert.equal(first.records.concat(afterInsertion.records).filter(item => item.whatsappNumber === '+12025550100').length, 2);
+		for (const suffix of ['&after=invalid', '&after=00000000-0000-0000-0000-000000000000', cursor + '&offset=0']) {
+			assert.equal((await request(list + suffix, undefined, owner)).status, 400);
+		}
+
+		const anchor = await detailAdmin(first.nextCursor);
+		assert.equal(anchor.controls.canRemove, true);
+		const removeAnchor = adminRecords + '/' + anchor.id + '/remove';
+		assert.equal((await request(removeAnchor, { revision: anchor.revision }, anotherCookie, auth.csrf)).status, 401);
+		assert.equal((await request(removeAnchor, { revision: anchor.revision }, owner)).status, 403);
+		assert.equal((await write(removeAnchor, { revision: anchor.revision + 1 })).status, 409);
+		assert.equal((await write(removeAnchor, { revision: anchor.revision })).status, 200);
+		assert.equal((await detailAdmin(anchor.id)).archived, true);
+		assert.deepEqual((await page(cursor)).records.map(item => item.id), ordered.slice(operatorPageSize));
+		const refreshed = await page();
+		assert.equal(refreshed.records[0].id, inserted.id);
+		assert.ok(!refreshed.records.some(item => item.id === anchor.id));
+	} finally {
+		accounts.close();
+	}
 });
 
 test('login and registration use the same account routes and display validation errors', async t => {

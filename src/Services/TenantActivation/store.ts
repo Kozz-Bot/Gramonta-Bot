@@ -155,6 +155,8 @@ export const createActivationStore = (
 			ELSE archived_at IS NULL END)
 		AND ($query = '' OR ($phone <> '' AND instr(whatsapp_number, $phone) > 0)
 			OR account_id IN (SELECT value FROM json_each($matchingAccounts)))
+		AND ($afterId IS NULL OR created_at < $afterCreatedAt OR
+			(created_at = $afterCreatedAt AND id > $afterId))
 		ORDER BY created_at DESC, id LIMIT $limit OFFSET $offset
 	`);
 	const enqueue = db.prepare(
@@ -236,13 +238,17 @@ export const createActivationStore = (
 		const row = authorized(actor, id);
 		const entry = stripe.current(id);
 		const managed = stripe.isManaged(id);
-		const blocked = managed || (entry?.closedAt === null && !entry.subscriptionId);
-		const subscription = Boolean(entry?.subscriptionId && (entry.closedAt === null || entry.canceled));
+		const checkoutOpen = entry?.closedAt === null && !entry.subscriptionId;
+		const subscriptionOpen = entry?.closedAt === null && Boolean(entry.subscriptionId);
+		const active = (row.paidThrough ?? 0) > now();
+		const removeBlockedReason = managed ? 'managed' : checkoutOpen ? 'checkout' :
+			subscriptionOpen ? 'subscription' : active && row.paidThrough !== COMPLIMENTARY_ACCESS ? 'paid_period' : null;
 		return {
 			revision: row.revision,
-			canReplace: !blocked && row.approvedAt !== null && (row.paidThrough ?? 0) > now(),
-			canRemove: !blocked && !subscription && (row.paidThrough === COMPLIMENTARY_ACCESS || (row.paidThrough ?? 0) <= now()),
-			canCancel: !managed && subscription && entry?.closedAt === null && !entry.cancelAt,
+			canReplace: !managed && !checkoutOpen && row.approvedAt !== null && active,
+			canRemove: removeBlockedReason === null,
+			removeBlockedReason,
+			canCancel: !managed && subscriptionOpen && !entry?.cancelAt,
 			endsAt: entry?.canceled ? row.paidThrough : entry?.cancelAt ?? null,
 		};
 	};
@@ -331,22 +337,30 @@ export const createActivationStore = (
 		},
 		operatorInstances(
 			actor: Actor,
-			{ filter, query, phone, matchingAccounts, offset }: {
+			{ filter, query, phone, matchingAccounts, offset, after }: {
 				filter: OperatorFilter;
 				query: string;
 				phone: string;
 				matchingAccounts: string[];
 				offset: number;
+				after?: string;
 			}
 		) {
 			requireRole(actor, 'operator');
+			// The anchor is still usable after archival or a change of filter status.
+			const anchor = after === undefined ? null : byId.get(after) as Activation | undefined;
+			if (anchor === undefined) throw new ActivationError('invalid_filter', 'Página inválida. Faça a busca novamente.');
 			const requests = operatorList.all({
 				filter, query, phone, matchingAccounts: JSON.stringify(matchingAccounts),
 				now: now(), limit: operatorPageSize + 1, offset,
+				afterId: anchor?.id ?? null, afterCreatedAt: anchor?.createdAt ?? null,
 			}) as Activation[];
+			const page = requests.slice(0, operatorPageSize);
+			const hasMore = requests.length > operatorPageSize;
 			return {
-				requests: requests.slice(0, operatorPageSize),
-				nextOffset: requests.length > operatorPageSize ? offset + operatorPageSize : null,
+				requests: page,
+				nextOffset: !anchor && hasMore ? offset + operatorPageSize : null,
+				nextCursor: hasMore ? page[page.length - 1].id : null,
 			};
 		},
 		operatorInstance(actor: Actor, id: string) {

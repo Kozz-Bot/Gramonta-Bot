@@ -5,6 +5,7 @@ import { Badge, Button, Card, Header, dateText } from '../ui';
 import { errorText, ownerRequest } from './api';
 
 const base = 'tenant-activations';
+type PagePosition = { after: string } | { offset: number };
 type Entry = {
 	id: string; email: string | null; whatsappNumber: string; aiEnabled: boolean; paidThrough: number | null;
 	status: 'pending' | 'current' | 'expired'; archived: boolean; replaced: boolean; managed: boolean; stripeManaged?: boolean; complimentary?: boolean; canActivateFree?: boolean; revision: number;
@@ -55,9 +56,9 @@ function Editor({ entry, busy, save }: {
 
 export function OwnerManagement() {
 	const [records, setRecords] = useState<Entry[]>([]);
-	const [search, setSearch] = useState({ q: '', filter: 'all', offset: 0 });
-	const [next, setNext] = useState<number | null>(null);
-	const [previous, setPrevious] = useState<number[]>([]);
+	const [search, setSearch] = useState<{ q: string; filter: string; page: PagePosition | null }>({ q: '', filter: 'all', page: null });
+	const [next, setNext] = useState<PagePosition | null>(null);
+	const [previous, setPrevious] = useState<(PagePosition | null)[]>([]);
 	const [entry, setEntry] = useState<Entry>();
 	const [error, setError] = useState('');
 	const [dialogError, setDialogError] = useState('');
@@ -70,14 +71,21 @@ export function OwnerManagement() {
 	useEffect(() => {
 		let active = true;
 		setLoading(true);
-		const params = new URLSearchParams({ ...search, offset: String(search.offset) });
-		void ownerRequest<{ records: Entry[]; nextOffset: number | null }>(base + '/records?' + params).then(result => {
+		const params = new URLSearchParams({ q: search.q, filter: search.filter });
+		if (search.page && 'after' in search.page) params.set('after', search.page.after);
+		else if (search.page) params.set('offset', String(search.page.offset));
+		void ownerRequest<{ records: Entry[]; nextCursor?: string | null; nextOffset: number | null }>(base + '/records?' + params).then(result => {
 			if (!active) return;
 			setRecords(result.records);
-			setNext(result.nextOffset);
+			setNext(result.nextCursor ? { after: result.nextCursor } :
+				result.nextCursor === undefined && result.nextOffset !== null ? { offset: result.nextOffset } : null);
 		}).catch(error => { if (active) setError(errorText(error)); }).finally(() => { if (active) setLoading(false); });
 		return () => { active = false; };
 	}, [search]);
+	function refresh() {
+		setPrevious([]);
+		setSearch(previous => ({ ...previous, page: null }));
+	}
 	async function open(id?: string) {
 		const generation = ++detailVersion.current;
 		setDialogError('');
@@ -99,7 +107,7 @@ export function OwnerManagement() {
 			await ownerRequest(path, body, method);
 			if (close) dialog.current?.close();
 			setNotice(message);
-			setSearch(previous => ({ ...previous }));
+			refresh();
 		} catch (error) {
 			(dialog.current?.open ? setDialogError : setError)(errorText(error));
 		} finally { setBusy(false); }
@@ -119,7 +127,7 @@ export function OwnerManagement() {
 					const fields = new FormData(event.currentTarget);
 					setError('');
 					setPrevious([]);
-					setSearch({ q: String(fields.get('q')), filter: String(fields.get('filter')), offset: 0 });
+					setSearch({ q: String(fields.get('q')), filter: String(fields.get('filter')), page: null });
 				}}>
 					<label>Buscar por número ou e-mail<input name="q" type="search" maxLength={254} /></label>
 					<label>Situação<select name="filter">{(['all', 'pending', 'current', 'expired', 'archived'] as const).map(key => <option key={key} value={key}>{labels[key]}</option>)}</select></label>
@@ -136,10 +144,10 @@ export function OwnerManagement() {
 				</ul>
 				<div className="form-actions">
 					{previous.length > 0 && <Button disabled={loading} onClick={() => {
-						setSearch({ ...search, offset: previous.at(-1)! }); setPrevious(previous.slice(0, -1));
+						setSearch({ ...search, page: previous[previous.length - 1] }); setPrevious(previous.slice(0, -1));
 					}}>Anterior</Button>}
 					{next !== null && <Button disabled={loading} onClick={() => {
-						setPrevious([...previous, search.offset]); setSearch({ ...search, offset: next });
+						setPrevious([...previous, search.page]); setSearch({ ...search, page: next });
 					}}>Próxima</Button>}
 				</div>
 			</Card>
@@ -179,7 +187,7 @@ export function OwnerManagement() {
 							setNotice(action === 'replace-number' ? 'Número trocado. Pareie o novo WhatsApp pelo QR.' :
 								action === 'remove' ? 'Instância excluída.' :
 								'Renovação cancelada.' + (result.endsAt ? ' Acesso até ' + dateText(result.endsAt) + '.' : ''));
-							setSearch(previous => ({ ...previous }));
+							refresh();
 						} finally { setBusy(false); }
 					}}
 				/>}

@@ -3,6 +3,12 @@ import type { InstanceDetails } from './api';
 import { dateText } from './ui';
 
 type Action = 'replace-number' | 'cancel-renewal' | 'remove';
+const removeHelp = {
+	managed: 'Esta instância é gerenciada pela infraestrutura e não pode ser excluída pelo painel.',
+	checkout: 'Para excluir a instância, aguarde o link de pagamento em aberto expirar.',
+	subscription: 'Para excluir a instância, cancele a renovação e aguarde o fim da assinatura.',
+	paid_period: 'A instância só pode ser excluída após o fim do período pago.',
+};
 type Props = {
 	controls: NonNullable<InstanceDetails['controls']>;
 	number: string;
@@ -39,10 +45,12 @@ export function InstanceActions({ controls, number, busy, run }: Props) {
 			setSaving(false);
 		}
 	}
-	if (!controls.endsAt && !controls.canReplace && !controls.canCancel && !controls.canRemove) return null;
+	const blocked = !controls.canRemove && controls.removeBlockedReason;
+	if (!blocked && !controls.endsAt && !controls.canReplace && !controls.canCancel && !controls.canRemove) return null;
 	return (
 		<section className="detail-section">
-			{controls.endsAt && <p role="status">Renovação cancelada. A instância será removida ao fim do período pago, em {dateText(controls.endsAt)}.</p>}
+			{!controls.canRemove && controls.endsAt && <p role="status">Renovação cancelada. A instância será removida ao fim do período pago, em {dateText(controls.endsAt)}.</p>}
+			{blocked && !controls.endsAt && <p className="muted">{removeHelp[blocked]}</p>}
 			{!action ? (
 				<div className="form-actions">
 					{controls.canReplace && <button type="button" className="button secondary" disabled={disabled} onClick={() => select('replace-number')}>Trocar número</button>}

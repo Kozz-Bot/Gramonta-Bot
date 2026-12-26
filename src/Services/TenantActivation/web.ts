@@ -413,17 +413,19 @@ export const createTenantPortal = (execution?: Execution, stripeTransport?: type
 		try {
 			const filter = req.query.filter ?? 'all';
 			const offset = req.query.offset === undefined ? 0 : Number(req.query.offset);
+			const after = req.query.after;
 			const query = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase().slice(0, 254) : '';
 			if (typeof filter !== 'string' || !['all', 'pending', 'current', 'expired', 'archived'].includes(filter) ||
-				!Number.isSafeInteger(offset) || offset < 0)
+				!Number.isSafeInteger(offset) || offset < 0 ||
+				(after !== undefined && (typeof after !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(after) || req.query.offset !== undefined)))
 				throw new ActivationError('invalid_filter', 'Filtro ou página inválida.');
 			const phone = /^[+\d ().-]+$/.test(query) ? query.replace(/\D/g, '') : '';
-			const { requests, nextOffset } = activations().operatorInstances(admin, {
+			const { requests, nextOffset, nextCursor } = activations().operatorInstances(admin, {
 				query, phone, matchingAccounts: query ? accounts().idsForEmailSearch(query) : [],
-				filter: filter as OperatorFilter, offset,
+				filter: filter as OperatorFilter, offset, after,
 			});
 			const system = managedInstances();
-			res.json({ records: requests.map(record => operatorView(record, system)), nextOffset });
+			res.json({ records: requests.map(record => operatorView(record, system)), nextOffset, nextCursor });
 		} catch (error) {
 			activationError(error, res);
 		}

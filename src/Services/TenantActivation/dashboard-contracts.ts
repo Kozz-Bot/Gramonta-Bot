@@ -31,6 +31,7 @@ export type InstanceControls = {
 	canReplace: boolean;
 	canCancel: boolean;
 	canRemove: boolean;
+	removeBlockedReason?: 'managed' | 'checkout' | 'subscription' | 'paid_period' | null;
 	endsAt: number | null;
 };
 
