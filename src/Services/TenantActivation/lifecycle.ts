@@ -31,6 +31,7 @@ type ErrorCode =
 	| 'number_changed'
 	| 'plan_changed'
 	| 'number_taken'
+	| 'billing_conflict'
 	| 'already_approved'
 	| 'archived'
 	| 'replaced'
@@ -74,6 +75,9 @@ type Repository = {
 	checkAvailable(account: string, number: string, approved: boolean): void;
 	queued(id: string): ProvisioningJob | undefined;
 	taken(number: string): boolean;
+	stripeManaged(id: string): boolean;
+	stripeCanceled(id: string): boolean;
+	stripeOpen(id: string): boolean;
 	changeRequest(number: string, ai: number, id: string): void;
 	updateSubscription(ai: number, through: number, id: string): void;
 	resetPairing(id: string): void;
@@ -96,6 +100,9 @@ export function activationOperations({
 	checkAvailable,
 	queued,
 	taken,
+	stripeManaged,
+	stripeOpen,
+	stripeCanceled,
 	changeRequest,
 	updateSubscription,
 	resetPairing,
@@ -130,6 +137,8 @@ export function activationOperations({
 			const aiEnabled = input.aiEnabled ? 1 : 0;
 			return transaction(() => {
 				const request = editableRequest(id, revision);
+				if (stripeManaged(id))
+					throw new ActivationError('billing_conflict', 'Esta assinatura é gerenciada pelo Stripe.');
 				if (request.archivedAt !== null)
 					throw new ActivationError('archived', 'Restaure a instância para editar.');
 				const changedNumber = request.whatsappNumber !== number;
@@ -178,6 +187,10 @@ export function activationOperations({
 			requireRole(actor, 'operator');
 			return transaction(() => {
 				const request = editableRequest(id, revision);
+				if (!archive && stripeCanceled(id))
+					throw new ActivationError('billing_conflict', 'A assinatura terminou. Crie uma nova instância.');
+				if (archive && (stripeOpen(id) || (stripeManaged(id) && (request.paidThrough ?? 0) > now())))
+				throw new ActivationError('billing_conflict', 'Encerre a assinatura no Stripe e aguarde o fim da vigência antes de arquivar.');
 				if ((request.archivedAt !== null) === archive) return request;
 				if (!archive && request.replacedBy)
 					throw new ActivationError(
@@ -208,6 +221,8 @@ export function activationOperations({
 			const number = normalizeNumber(expectedNumber);
 			return transaction(() => {
 				const request = requestById(requestId);
+				if (stripeManaged(requestId))
+					throw new ActivationError('billing_conflict', 'Esta assinatura é gerenciada pelo Stripe.');
 				if (request.archivedAt !== null)
 					throw new ActivationError(
 						'archived',

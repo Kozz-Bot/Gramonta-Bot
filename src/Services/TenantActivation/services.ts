@@ -66,6 +66,7 @@ export function createConnectServices(
 				: instances().restart(id);
 		},
 		async processPairingQueue() {
+			activations().archiveEndedSubscriptions();
 			const snapshot = observe();
 			await Promise.all([
 				pairing().provision(snapshot),

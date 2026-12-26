@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { InstanceActions } from '../InstanceActions';
+import type { InstanceDetails } from '../api';
 import { Badge, Button, Card, Header, dateText } from '../ui';
 import { errorText, ownerRequest } from './api';
 
 const base = 'tenant-activations';
 type Entry = {
 	id: string; email: string | null; whatsappNumber: string; aiEnabled: boolean; paidThrough: number | null;
-	status: 'pending' | 'current' | 'expired'; archived: boolean; replaced: boolean; managed: boolean; revision: number;
+	status: 'pending' | 'current' | 'expired'; archived: boolean; replaced: boolean; managed: boolean; stripeManaged?: boolean; complimentary?: boolean; canActivateFree?: boolean; revision: number;
+	controls?: InstanceDetails['controls'];
 	connection?: string | null; restartId?: string | null;
 };
 type Infrastructure = { id: string; label: string; state: string };
-const labels = { all: 'Todas em gestão', pending: 'Aguardando Pix', current: 'Vigente', expired: 'Vencida', archived: 'Arquivada', replaced: 'Número substituído' };
+const labels = { all: 'Todas em gestão', pending: 'Aguardando pagamento', current: 'Vigente', expired: 'Vencida', archived: 'Arquivada', replaced: 'Número substituído' };
 const connections: Record<string, string> = {
 	online: 'WhatsApp online', disconnected: 'WhatsApp desconectado', waiting_for_pairing: 'Aguardando leitura do QR',
 	refreshing_qr: 'Renovando QR', unavailable: 'Conexão indisponível', number_mismatch: 'Número não confirmado',
@@ -20,54 +23,32 @@ const connections: Record<string, string> = {
 const recordPath = (id: string) => base + '/records/' + encodeURIComponent(id);
 const restartPath = (id: string) => base + '/instances/' + encodeURIComponent(id) + '/restart';
 const numberValue = (value: string) => value.trim().replace(/[ ().-]/g, '');
-const inputDate = (value: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(value);
-const deadline = (day: string) => Date.parse(day + 'T23:59:59.999-03:00');
-const label = (entry: Entry) => labels[entry.replaced ? 'replaced' : entry.archived ? 'archived' : entry.status];
+const label = (entry: Entry) => entry.complimentary && !entry.archived ? 'Ativa sem cobrança' : labels[entry.replaced ? 'replaced' : entry.archived ? 'archived' : entry.status];
 
-function Editor({ entry, busy, save, approve }: {
-	entry?: Entry; busy: boolean; save: (body: object, swapping: boolean) => void; approve: (body: object) => void;
+function Editor({ entry, busy, save }: {
+	entry?: Entry; busy: boolean; save: (body: object, swapping: boolean) => void;
 }) {
 	const [number, setNumber] = useState(entry?.whatsappNumber ?? '');
-	const [ai, setAi] = useState(entry?.aiEnabled ?? false);
+	const [ai, setAi] = useState(entry?.aiEnabled ?? true);
 	const changing = Boolean(entry?.paidThrough && numberValue(number) !== entry.whatsappNumber);
 	const [checked, setChecked] = useState(false);
-	const [error, setError] = useState('');
-	const priorDate = entry?.paidThrough ? inputDate(entry.paidThrough) : '';
 	function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		const fields = new FormData(event.currentTarget);
-		const day = String(fields.get('until') ?? '');
 		save({
 			number, aiEnabled: ai, email: fields.get('email'), revision: entry?.revision,
-			replaceNumber: changing && checked, ...(day && day !== priorDate ? { paidThrough: deadline(day) } : {}),
+			replaceNumber: changing && checked,
 		}, changing);
 	}
 	return (
 		<>
 			<form className="owner-form" onSubmit={submit}>
 				{!entry && <label>E-mail da conta cadastrada<input type="email" name="email" required maxLength={254} /></label>}
-				<label>Número do WhatsApp<input type="tel" name="number" value={number} maxLength={30} required onChange={event => { setNumber(event.target.value); setChecked(false); }} /></label>
+				<label>Número do WhatsApp<input type="tel" name="number" value={number} readOnly={entry?.controls?.canReplace} maxLength={30} required onChange={event => { setNumber(event.target.value); setChecked(false); }} /></label>
 				{changing && <label className="check-option"><input type="checkbox" required checked={checked} onChange={event => setChecked(event.target.checked)} />Arquivar o número anterior e gerar um novo pareamento.</label>}
 				<label className="check-option"><input type="checkbox" checked={ai} onChange={event => setAi(event.target.checked)} />Incluir o adicional de IA</label>
-				{priorDate && <label>Vigência até (horário de Brasília)<input type="date" name="until" required defaultValue={priorDate} /></label>}
 				<div><Button type="submit" variant="primary" disabled={busy}>{entry ? 'Salvar alterações' : 'Cadastrar instância'}</Button></div>
 			</form>
-			{entry?.status === 'pending' && <form className="owner-form owner-section" onSubmit={event => {
-				event.preventDefault();
-				if (numberValue(number) !== entry.whatsappNumber || ai !== entry.aiEnabled) {
-					setError('Salve o número e o plano antes de aprovar.');
-					return;
-				}
-				setError('');
-				const fields = new FormData(event.currentTarget);
-				approve({ id: entry.id, number, aiEnabled: ai, revision: entry.revision, paidThrough: deadline(String(fields.get('date'))) });
-			}}>
-				<h3>Aprovar Pix</h3>
-				<label>Vigência até (horário de Brasília)<input type="date" name="date" required /></label>
-				<label className="check-option"><input type="checkbox" required />Confirmei o Pix e o número do cliente.</label>
-				{error && <p className="error" role="alert">{error}</p>}
-				<div><Button type="submit" variant="primary" disabled={busy}>Aprovar pagamento</Button></div>
-			</form>}
 		</>
 	);
 }
@@ -180,19 +161,36 @@ export function OwnerManagement() {
 					<dt>Número</dt><dd>{entry.whatsappNumber}</dd>
 					<dt>Situação</dt><dd>{label(entry)}</dd>
 					<dt>Plano</dt><dd>{entry.aiEnabled ? 'Com adicional de IA' : 'Plano base'}</dd>
-					<dt>Vigência</dt><dd>{entry.paidThrough ? dateText(entry.paidThrough) : 'Aguardando confirmação'}</dd>
+					<dt>Vigência</dt><dd>{entry.complimentary ? 'Sem vencimento' : entry.paidThrough ? dateText(entry.paidThrough) : 'Aguardando confirmação'}</dd>
 					{entry.connection && <><dt>Conexão</dt><dd>{connections[entry.connection] ?? 'Indisponível'}</dd></>}
 					{entry.managed && <><dt>Gestão</dt><dd>Instância da infraestrutura</dd></>}
+					{entry.stripeManaged && <><dt>Cobrança</dt><dd>Gerenciada pelo Stripe</dd></>}
 				</dl>}
-				{!entry?.archived && !entry?.managed && <Editor key={entry?.id ?? 'new'} entry={entry} busy={busy}
+				{!entry?.archived && !entry?.managed && !entry?.stripeManaged && <Editor key={entry?.id ?? 'new'} entry={entry} busy={busy}
 					save={(body, swap) => void act(entry ? recordPath(entry.id) : base + '/records', body,
 						swap ? 'Número atualizado. O cliente pode parear o novo WhatsApp.' : entry ? 'Alterações salvas.' : 'Instância cadastrada.', entry ? 'PATCH' : 'POST')}
-					approve={body => void act(base + '/approve', body, 'Pagamento aprovado e ativação enfileirada.')}
+				/>}
+				{entry?.controls && <InstanceActions key={entry.id} controls={entry.controls} number={entry.whatsappNumber} busy={busy}
+					run={async (action, body) => {
+						setBusy(true);
+						try {
+							const result = await ownerRequest<{ endsAt?: number }>(recordPath(entry.id) + '/' + action, body);
+							dialog.current?.close();
+							setNotice(action === 'replace-number' ? 'Número trocado. Pareie o novo WhatsApp pelo QR.' :
+								action === 'remove' ? 'Instância excluída.' :
+								'Renovação cancelada.' + (result.endsAt ? ' Acesso até ' + dateText(result.endsAt) + '.' : ''));
+							setSearch(previous => ({ ...previous }));
+						} finally { setBusy(false); }
+					}}
 				/>}
 				{entry && !entry.replaced && !entry.managed && <div className="form-actions owner-section">
+					{entry.canActivateFree && <Button variant="primary" disabled={busy} onClick={() => {
+						if (window.confirm('Ativar ' + entry.whatsappNumber + ' sem cobrança e sem vencimento? O plano salvo será mantido.'))
+							void act(recordPath(entry.id) + '/activate-free', { revision: entry.revision }, 'Instância ativada sem cobrança. O WhatsApp já pode ser pareado.');
+					}}>Ativar sem cobrança</Button>}
 					{entry.restartId && <Button disabled={busy} onClick={() => { if (window.confirm('Reiniciar a conexão?')) void act(restartPath(entry.restartId!), {}, 'Reinício solicitado.'); }}>Reiniciar conexão</Button>}
-					{entry.archived ? <Button disabled={busy} onClick={() => void act(recordPath(entry.id) + '/restore', { revision: entry.revision }, 'Instância restaurada.')}>Restaurar instância</Button> :
-						<Button disabled={busy} onClick={() => { if (window.confirm('Arquivar ' + entry.whatsappNumber + ' e interromper a instância?')) void act(recordPath(entry.id), { revision: entry.revision }, 'Instância arquivada.', 'DELETE'); }}>Arquivar instância</Button>}
+					{!entry.stripeManaged && !entry.controls?.canRemove && (entry.archived ? <Button disabled={busy} onClick={() => void act(recordPath(entry.id) + '/restore', { revision: entry.revision }, 'Instância restaurada.')}>Restaurar instância</Button> :
+						<Button disabled={busy} onClick={() => { if (window.confirm('Arquivar ' + entry.whatsappNumber + ' e interromper a instância?')) void act(recordPath(entry.id), { revision: entry.revision }, 'Instância arquivada.', 'DELETE'); }}>Arquivar instância</Button>)}
 				</div>}
 			</dialog>
 		</>

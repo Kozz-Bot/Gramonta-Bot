@@ -43,7 +43,7 @@ export function OverviewPage() {
 					<dd>{data.current}</dd>
 				</div>
 				<div data-pending={data.pending > 0}>
-					<dt>Pix pendente</dt>
+					<dt>Pagamento pendente</dt>
 					<dd>{data.pending}</dd>
 				</div>
 			</dl>

@@ -26,7 +26,17 @@ export type ConnectionStatus = {
 	canRetry?: boolean;
 };
 
+export type InstanceControls = {
+	revision: number;
+	canReplace: boolean;
+	canCancel: boolean;
+	canRemove: boolean;
+	endsAt: number | null;
+};
+
 export type InstanceDetails = {
+	controls?: InstanceControls;
+	complimentary?: boolean;
 	activation: {
 		id: string;
 		whatsappNumber: string;
@@ -49,7 +59,7 @@ export type Overview = {
 };
 
 export type PaymentDetails = InstanceDetails & {
-	payment: { key: string; whatsappUrl: string } | null;
+	stripeAction: 'checkout' | 'portal' | null;
 };
 
 export type AutomateSettings = {

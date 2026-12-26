@@ -150,6 +150,8 @@ export const createOwnerPanelApp = (
 	app.use('/automate/v1', tenantPortal.automation.api);
 	app.use(tenantPortal.assistant.mcp);
 	app.use(createMcpRouter(async (req, origin) => protectedSession(req, origin)));
+	// Stripe signs the exact HTTP body and does not use a browser cookie or Origin.
+	app.use('/conta/api/stripe/webhook', tenantPortal.stripeWebhook);
 	const apiPaths = ['/api', '/conta/api'];
 	app.use(apiPaths, express.json({ limit: '64kb', strict: true }));
 	app.use(apiPaths, (req, res, next) => {

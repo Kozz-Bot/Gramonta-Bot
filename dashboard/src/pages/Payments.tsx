@@ -1,8 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
 	ArrowLeft,
 	ArrowRight,
-	Copy,
 	ExternalLink,
 } from 'lucide-react';
 import {
@@ -10,62 +9,63 @@ import {
 	NavLink,
 	useLoaderData,
 	useParams,
+	useRevalidator,
+	useSearchParams,
 	type LoaderFunctionArgs,
 } from 'react-router';
-import { instancePath, loadPage, paymentPath, type PaymentDetails } from '../api';
+import { activationApi, instancePath, loadPage, paymentPath, request, type PaymentDetails } from '../api';
 import { dateText, EmptyInstances, Header, Refresh, Status } from '../ui';
 
 export const loadPayments = ({ request }: LoaderFunctionArgs) =>
 	loadPage<{ payments: PaymentDetails[] }>('/payments', request);
 
-function Pix({ payment }: { payment: NonNullable<PaymentDetails['payment']> }) {
-	const key = useRef<HTMLInputElement>(null);
-	const [feedback, setFeedback] = useState('');
-	async function copy() {
+function PaymentActions({ item }: { item: PaymentDetails }) {
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState('');
+	const [params] = useSearchParams();
+	const returned = params.get('stripe');
+	const { revalidate } = useRevalidator();
+	const { stripeAction, billingStatus } = item;
+	useEffect(() => {
+		if (returned !== 'retorno' || billingStatus === 'current') return;
+		const timer = window.setInterval(() => void revalidate(), 5000);
+		const stop = window.setTimeout(() => clearInterval(timer), 60_000);
+		return () => { clearInterval(timer); clearTimeout(stop); };
+	}, [returned, billingStatus, revalidate]);
+	async function pay() {
+		if (busy || !stripeAction) return;
+		setBusy(true);
+		setError('');
 		try {
-			await navigator.clipboard.writeText(payment.key);
-			setFeedback('Chave copiada.');
-		} catch {
-			key.current?.focus();
-			key.current?.select();
-			setFeedback('A chave foi selecionada para copiar.');
+			const { url } = await request<{ url: string }>(`${activationApi(item.activation.id)}/stripe/${stripeAction}`, {});
+			const page = new URL(url);
+			const host = stripeAction === 'portal' ? 'billing.stripe.com' : 'checkout.stripe.com';
+			if (page.origin !== `https://${host}` || page.username || page.password)
+				throw new Error('Endereço de pagamento inválido.');
+			window.location.assign(page.href);
+		} catch (failure) {
+			setError(failure instanceof Error ? failure.message : 'Não foi possível abrir o Stripe.');
+			setBusy(false);
 		}
 	}
 	return (
 		<div className="detail-section">
-			<h3>Pagar com Pix</h3>
-			<label className="field-label" htmlFor="pix-key">
-				Chave Pix
-			</label>
-			<div className="copy-field">
-				<input id="pix-key" value={payment.key} ref={key} readOnly />
-				<button type="button" className="button secondary" onClick={copy}>
-					<Copy size={16} aria-hidden="true" /> Copiar
+			{billingStatus !== 'current' && returned === 'retorno' && <p role="status">Aguardando confirmação do Stripe. Se o status não mudar, use Atualizar.</p>}
+			{billingStatus !== 'current' && returned === 'cancelado' && <p role="status">Você voltou do Stripe sem concluir o Checkout. Pode tentar novamente.</p>}
+			{stripeAction === 'checkout' && <p>A cobrança é mensal e automática. O acesso é liberado assim que o Stripe confirmar o pagamento.</p>}
+			{stripeAction === 'portal' && <p>Consulte faturas, atualize a forma de pagamento ou cancele a renovação no Stripe.</p>}
+			{stripeAction ? (
+				<button type="button" className="button primary" onClick={() => void pay()} disabled={busy}>
+					{busy ? 'Abrindo Stripe…' : stripeAction === 'portal' ? 'Gerenciar assinatura no Stripe' : 'Pagar com Stripe'} <ExternalLink size={15} aria-hidden="true" />
 				</button>
-			</div>
-			{feedback && (
-				<p className="muted" role="status">
-					{feedback}
-				</p>
-			)}
-			<p>
-				Depois de pagar, envie o comprovante pelo WhatsApp e informe o número da
-				instância.
-			</p>
-			<a
-				className="button primary"
-				href={payment.whatsappUrl}
-				target="_blank"
-				rel="noopener noreferrer"
-			>
-				Enviar comprovante <ExternalLink size={15} aria-hidden="true" />
-			</a>
+			) : billingStatus !== 'current' && <p className="muted">O pagamento ainda não está disponível para esta instância.</p>}
+			{error && <p role="alert" className="error">{error}</p>}
 		</div>
 	);
 }
 
 function PaymentPanel({ item }: { item: PaymentDetails }) {
-	const { activation, billingStatus, payment } = item;
+	const { activation, billingStatus } = item;
 	return (
 		<section className="surface detail-panel">
 			<div className="detail-heading">
@@ -86,20 +86,12 @@ function PaymentPanel({ item }: { item: PaymentDetails }) {
 				</div>
 				{activation.paidThrough && (
 					<div>
-						<dt>Vigência até</dt>
-						<dd>{dateText(activation.paidThrough)}</dd>
+						<dt>Vigência</dt>
+						<dd>{item.complimentary ? 'Sem vencimento' : dateText(activation.paidThrough)}</dd>
 					</div>
 				)}
 			</dl>
-			{payment ? (
-				<Pix payment={payment} />
-			) : (
-				billingStatus === 'pending' && (
-					<p className="detail-section muted">
-						As instruções do Pix ainda estão indisponíveis. Atualize em instantes.
-					</p>
-				)
-			)}
+			<PaymentActions item={item} />
 			<Link className="back-link detail-link" to={instancePath(activation.id)}>
 				Abrir instância <ArrowRight size={16} aria-hidden="true" />
 			</Link>
@@ -144,7 +136,7 @@ export function PaymentsPage() {
 									>
 										<span className="instance-number">
 											<strong>{item.activation.whatsappNumber}</strong>
-											<small>{item.price}/mês</small>
+											<small>{item.price}{!item.complimentary && '/mês'}</small>
 										</span>
 										<Status status={item.billingStatus} />
 									</NavLink>

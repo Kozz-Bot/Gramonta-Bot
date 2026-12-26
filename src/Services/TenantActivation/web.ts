@@ -1,10 +1,11 @@
 import type { Execution } from '../OwnerPanel/execution';
 import { createConnectServices } from './services';
-import { rights } from './subscription';
+import { COMPLIMENTARY_ACCESS, rights } from './subscription';
 import express from 'express';
 import { accountEmail, accountPassword, configuredOwnerAccountId } from './accounts';
 import { ActivationError, createActivationStore, type OperatorFilter } from './store';
 import { accountAiStatus } from './entitlements';
+import { createStripeBilling } from './stripe';
 import type {
 	AccountRole,
 	InstanceDetails,
@@ -29,26 +30,15 @@ const legacySessionToken = (header = '') =>
 
 const planPrice = (aiEnabled: boolean) =>
 	new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(
-		aiEnabled ? 35 : 20
+		aiEnabled ? 49.90 : 20
 	);
-const paymentInstructions = () => {
-	const key = process.env.WPP_SUBSCRIPTION_PIX_KEY?.trim();
-	const number = process.env.WPP_SUBSCRIPTION_WHATSAPP?.trim();
-	if (!key || !number || !/^\+[1-9]\d{7,14}$/.test(number)) return null;
-	return {
-		key,
-		whatsappUrl: `https://wa.me/${number.slice(1)}`,
-	};
-};
-
 type CustomerActivation = ReturnType<
 	ReturnType<typeof createActivationStore>['customerStatus']
 >;
 const activationState = (activation: CustomerActivation) => ({
 	activation,
 	aiStatus: accountAiStatus(activation),
-	price: planPrice(activation?.aiEnabled ?? false),
-	payment: activation?.status === 'pending' ? paymentInstructions() : null,
+	price: activation?.paidThrough === COMPLIMENTARY_ACCESS ? 'Sem cobrança' : planPrice(activation?.aiEnabled ?? true),
 });
 const instanceDetails = (
 	activation: NonNullable<CustomerActivation>,
@@ -56,7 +46,8 @@ const instanceDetails = (
 ): InstanceDetails => ({
 	activation,
 	aiStatus: accountAiStatus(activation, now),
-	price: planPrice(activation.aiEnabled),
+	price: activation.paidThrough === COMPLIMENTARY_ACCESS ? 'Sem cobrança' : planPrice(activation.aiEnabled),
+	...(activation.paidThrough === COMPLIMENTARY_ACCESS && { complimentary: true }),
 	billingStatus:
 		activation.status === 'pending'
 			? 'pending'
@@ -81,9 +72,11 @@ const activationError = (error: unknown, res: express.Response) => {
 	return res.status(status).json({ error: error.message });
 };
 
-export const createTenantPortal = (execution?: Execution) => {
+export const createTenantPortal = (execution?: Execution, stripeTransport?: typeof fetch) => {
 	const { accounts, activations, connectionFor, automation, listInstances, assistant,
 		retry, listProcesses, restart, processPairingQueue } = createConnectServices(instanceDetails, execution);
+	const billing = createStripeBilling(activations, process.env, stripeTransport);
+	const legacyBilling = !billing.enabled && process.env.KOZZ_LEGACY_MANUAL_BILLING === 'true';
 	const accountRole = (id: string): AccountRole =>
 		id === configuredOwnerAccountId() ? 'owner' : 'customer';
 	const browserAccount = (req: express.Request) => {
@@ -226,23 +219,34 @@ export const createTenantPortal = (execution?: Execution) => {
 			);
 			if (!activation)
 				throw new ActivationError('not_found', 'Instância não encontrada.');
-			res.json(instanceDetails(activation, Date.now()));
+			res.json({ ...instanceDetails(activation, Date.now()),
+				controls: activations().controls(customerActor(res), activation.id) });
 		} catch (error) {
 			activationError(error, res);
 		}
 	});
 	customer.get('/payments', (_req, res) => {
 		try {
-			const instructions = paymentInstructions();
 			const payments: PaymentDetails[] = customerInstances(res).map(item => ({
 				...item,
-				payment: item.billingStatus === 'pending' ? instructions : null,
+				stripeAction: billing.action(item.activation.id, item.activation.aiEnabled, item.activation.paidThrough),
 			}));
 			res.json({ payments });
 		} catch (error) {
 			activationError(error, res);
 		}
 	});
+	for (const action of ['checkout', 'portal'] as const) {
+		customer.post(`/activations/:id/stripe/${action}`, async (req, res) => {
+			try {
+				const url = await billing.start(customerActor(res), req.params.id, res.locals.customer.email, action);
+				res.json({ url });
+			} catch (error) {
+				if (error instanceof ActivationError) return activationError(error, res);
+				return res.status(503).json({ error: 'Não foi possível abrir o Stripe agora. Tente novamente em instantes.' });
+			}
+		});
+	}
 	customer.get('/state', (_req, res) => {
 		try {
 			res.json(snapshot(res.locals.customer));
@@ -280,10 +284,9 @@ export const createTenantPortal = (execution?: Execution) => {
 	);
 	customer.post(['/activation', '/activations/:id'], (req, res) => {
 		try {
-			const activation = activations().submit(
+			const activation = activations().submitWithCurrentPlan(
 				customerActor(res),
 				req.body?.number,
-				req.body?.aiEnabled === true,
 				req.params.id
 			);
 			res.json(activationState(activation));
@@ -296,7 +299,7 @@ export const createTenantPortal = (execution?: Execution) => {
 			const activation = activations().create(
 				customerActor(res),
 				req.body?.number,
-				req.body?.aiEnabled === true
+				true
 			);
 			res.json(activationState(activation));
 		} catch (error) {
@@ -359,6 +362,33 @@ export const createTenantPortal = (execution?: Execution) => {
 			throw new ActivationError('invalid_revision', 'Abra os detalhes atualizados da instância.');
 		return value;
 	};
+	// Both routers have already authenticated the caller. The operator router
+	// additionally requires the configured owner account and its CSRF token.
+	for (const router of [customer, operator]) {
+		const base = router === customer ? '/activations/:id' : '/records/:id';
+		for (const action of ['replace-number', 'cancel-renewal', 'remove'] as const) {
+			router.post(base + '/' + action, async (req, res) => {
+				try {
+					const actor = router === customer ? customerActor(res) : admin;
+					const id = req.params.id;
+					const revision = recordRevision(req.body?.revision);
+					if (action === 'replace-number') {
+						const replacement = activations().replaceNumber(actor, id, revision, req.body?.number);
+						return res.status(201).json({ id: replacement });
+					}
+					if (action === 'remove') {
+						activations().removeInstance(actor, id, revision);
+						return res.json({ removed: true });
+					}
+					return res.json(await billing.cancelRenewal(actor, id, revision));
+				} catch (error) {
+					if (action === 'cancel-renewal' && !(error instanceof ActivationError))
+						return res.status(503).json({ error: 'Não foi possível confirmar o cancelamento. Atualize a página e confira a assinatura antes de tentar novamente.' });
+					return activationError(error, res);
+				}
+			});
+		}
+	}
 	const managedInstances = () => new Map(activations().managedZapo(admin)
 		.map(item => [item.activationId, item.processName]));
 	type OperatorActivation = ReturnType<ReturnType<typeof createActivationStore>['operatorInstance']>;
@@ -373,6 +403,10 @@ export const createTenantPortal = (execution?: Execution) => {
 		replaced: record.replacedBy !== null,
 		status: record.approvedAt === null ? 'pending' : rights({paidThrough: record.paidThrough}, Date.now()).whatsapp ? 'current' : 'expired',
 		managed: system.has(record.id),
+		complimentary: record.paidThrough === COMPLIMENTARY_ACCESS,
+		stripeManaged: activations().stripe.managesBilling(record.id),
+		canActivateFree: record.approvedAt === null && record.archivedAt === null && !system.has(record.id)
+			&& !activations().stripe.numberLocked(record.whatsappNumber) && !activations().stripe.managesBilling(record.id),
 		revision: record.revision,
 	});
 	operator.get('/records', (req, res) => {
@@ -404,7 +438,8 @@ export const createTenantPortal = (execution?: Execution) => {
 			const restartId = connection && !view.managed && ['online', 'disconnected', 'relink_required', 'activation_failed'].includes(connection.state)
 				? `kozz-zapo-${record.id}`
 				: null;
-			res.json({ record: { ...view, connection: connection?.state ?? null, restartId } });
+			res.json({ record: { ...view, controls: view.archived ? undefined : activations().controls(admin, record.id),
+				connection: connection?.state ?? null, restartId } });
 		} catch (error) {
 			activationError(error, res);
 		}
@@ -421,6 +456,8 @@ export const createTenantPortal = (execution?: Execution) => {
 	operator.patch('/records/:id', (req, res) => {
 		try {
 			const { number, aiEnabled, paidThrough, replaceNumber, revision } = req.body ?? {};
+			if (!legacyBilling && paidThrough !== undefined)
+				throw new ActivationError('billing_conflict', 'A vigência é atualizada pelo Stripe.');
 			const record = activations().operatorEdit(admin, req.params.id, recordRevision(revision), {
 				number, aiEnabled: planFlag(aiEnabled), paidThrough, replaceNumber: replaceNumber === true,
 			});
@@ -441,8 +478,18 @@ export const createTenantPortal = (execution?: Execution) => {
 	}
 	operator.delete('/records/:id', setArchive(true));
 	operator.post('/records/:id/restore', setArchive(false));
+	operator.post('/records/:id/activate-free', (req, res) => {
+		try {
+			const record = activations().activateFree(admin, req.params.id, recordRevision(req.body?.revision));
+			res.json({ record: operatorView(record) });
+		} catch (error) {
+			activationError(error, res);
+		}
+	});
 	operator.post('/approve', (req, res) => {
 		try {
+			if (!legacyBilling)
+				throw new ActivationError('billing_conflict', 'O pagamento é confirmado pelo Stripe.');
 			const { id, number, paidThrough, aiEnabled, revision } = req.body ?? {};
 			if (typeof id !== 'string' || id.length !== 36)
 				return res.status(400).json({ error: 'Selecione um pedido válido.' });
@@ -476,6 +523,7 @@ export const createTenantPortal = (execution?: Execution) => {
 	});
 	return {
 		customer,
+		stripeWebhook: billing.webhook,
 		browserAccount,
 		endBrowserSession,
 		ownerSessionActive(sessionId: string, accountId: string) {

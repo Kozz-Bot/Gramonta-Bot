@@ -1,5 +1,7 @@
+import { COMPLIMENTARY_ACCESS } from './subscription';
 import { connectRoot, absolute, beginWrite, migrate } from './storage';
-import { activationV1 } from './migrations';
+import { activationV1, activationV2, activationV3, activationV4 } from './migrations';
+import { stripeStore } from './stripe-store';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,7 +43,7 @@ export const createActivationStore = (
 	fs.closeSync(fs.openSync(file, 'a', 0o600));
 	fs.chmodSync(file, 0o600);
 	const db = new DatabaseSync(file);
-	migrate(db, [activationV1]);
+	migrate(db, [activationV1, activationV2, activationV3, activationV4]);
 
 	const transaction = <T>(action: () => T): T => {
 		beginWrite(db);
@@ -168,6 +170,7 @@ export const createActivationStore = (
 		if (!request) throw new ActivationError('not_found', 'Instância não encontrada.');
 		return request;
 	};
+	const stripe = stripeStore(db, transaction, now, requestById);
 	const editableRequest = (id: string, revision: number) => {
 		const request = requestById(id);
 		if (managedByActivation.get(id))
@@ -177,26 +180,28 @@ export const createActivationStore = (
 		return request;
 	};
 	const checkAvailable = (accountId: string, number: string, approved: boolean) => {
-		if (byCustomerNumber.get(accountId, number) || (approved && approvedNumber.get(number)))
+		if (byCustomerNumber.get(accountId, number) || (approved && (approvedNumber.get(number) || stripe.numberLocked(number))))
 			throw new ActivationError('number_taken', 'O número já está em uso em outra instância.');
 	};
 	const saveRequest = (
 		actor: Actor,
 		input: string,
-		withAi: boolean,
+		withAi: boolean | undefined,
 		{ create = false, activationId }: { create?: boolean; activationId?: string }
 	) => {
 		const accountId = requireRole(actor, 'customer');
 		const number = normalizeNumber(input);
-		const aiEnabled = withAi ? 1 : 0;
 		return transaction(() => {
 			const current = create
 				? undefined
 				: findCustomerRequest(accountId, activationId);
 			if (activationId !== undefined && !current)
 				throw new ActivationError('not_found', 'Instância não encontrada.');
+			const aiEnabled = (withAi ?? (current ? Boolean(current.aiEnabled) : true)) ? 1 : 0;
 			if (current?.whatsappNumber === number && current.aiEnabled === aiEnabled)
 				return customerView(current);
+			if (current && stripe.current(current.id)?.closedAt === null)
+				throw new ActivationError('billing_conflict', 'Conclua o pagamento ou aguarde o Checkout expirar antes de mudar o número.');
 			if (current?.approvedAt != null)
 				throw new ActivationError(
 					'already_approved',
@@ -219,9 +224,87 @@ export const createActivationStore = (
 		});
 	};
 
+	const authorized = (actor: Actor, id: string) => {
+		const row = requestById(id);
+		if (actor.role === 'operator') requireRole(actor, 'operator');
+		else if (requireRole(actor, 'customer') !== row.accountId)
+			throw new ActivationError('not_found', 'Instância não encontrada.');
+		if (row.archivedAt !== null) throw new ActivationError('not_found', 'Instância não encontrada.');
+		return row;
+	};
+	const controls = (actor: Actor, id: string) => {
+		const row = authorized(actor, id);
+		const entry = stripe.current(id);
+		const managed = stripe.isManaged(id);
+		const blocked = managed || (entry?.closedAt === null && !entry.subscriptionId);
+		const subscription = Boolean(entry?.subscriptionId && (entry.closedAt === null || entry.canceled));
+		return {
+			revision: row.revision,
+			canReplace: !blocked && row.approvedAt !== null && (row.paidThrough ?? 0) > now(),
+			canRemove: !blocked && !subscription && (row.paidThrough === COMPLIMENTARY_ACCESS || (row.paidThrough ?? 0) <= now()),
+			canCancel: !managed && subscription && entry?.closedAt === null && !entry.cancelAt,
+			endsAt: entry?.canceled ? row.paidThrough : entry?.cancelAt ?? null,
+		};
+	};
+	const due = db.prepare(`SELECT a.id FROM stripe_checkout s JOIN activation_requests a ON a.id=s.activation_id
+		WHERE s.canceled=1 AND a.archived_at IS NULL AND COALESCE(a.paid_through,0)<=?
+		AND NOT EXISTS(SELECT 1 FROM managed_zapo WHERE activation_id=a.id)`);
+
 	return {
+		stripe,
+		controls,
+		cancellationTarget(actor: Actor, id: string, revision: number) {
+			const options = controls(actor, id);
+			editableRequest(id, revision);
+			const entry = stripe.current(id);
+			if (!options.canCancel || !entry?.subscriptionId)
+				throw new ActivationError('billing_conflict', 'Não há renovação para cancelar. Atualize a página.');
+			return entry;
+		},
+		archiveEndedSubscriptions() {
+			// A planned cancellation can be undone in the portal. Only a terminal
+			// Stripe notification plus the end of paid access permits archival.
+			if (!due.get(now())) return;
+			transaction(() => {
+				const at = now();
+				for (const row of due.all(at)) {
+					const id = String(row.id);
+					if (stripe.current(id)?.canceled) setArchived.run(at, null, id);
+				}
+			});
+		},
+		removeInstance(actor: Actor, id: string, revision: number) {
+			transaction(() => {
+				const options = controls(actor, id);
+				editableRequest(id, revision);
+				if (!options.canRemove)
+					throw new ActivationError('billing_conflict', 'Esta instância tem cobrança ou vigência em andamento.');
+				setArchived.run(now(), null, id);
+			});
+		},
+		replaceNumber(actor: Actor, id: string, revision: number, input: string) {
+			return transaction(() => {
+				const options = controls(actor, id);
+				const row = editableRequest(id, revision);
+				if (!options.canReplace)
+					throw new ActivationError('billing_conflict', 'A troca exige uma instância ativa sem Checkout pendente.');
+				const number = normalizeNumber(input);
+				checkAvailable(row.accountId, number, true);
+				const replacement = randomUUID();
+				const at = now();
+				setArchived.run(at, replacement, id);
+				createRequest.run(replacement, row.accountId, number, row.aiEnabled, at);
+				approveRequest.run(row.approvedAt!, row.approvedBy!, row.paidThrough!, replacement);
+				stripe.transferSubscription(id, replacement, number);
+				enqueue.run(randomUUID(), replacement, at);
+				return replacement;
+			});
+		},
 		submit(actor: Actor, input: string, withAi = false, activationId?: string) {
 			return saveRequest(actor, input, withAi, { activationId });
+		},
+		submitWithCurrentPlan(actor: Actor, input: string, activationId?: string) {
+			return saveRequest(actor, input, undefined, { activationId });
 		},
 
 		create(actor: Actor, input: string, withAi = false) {
@@ -275,13 +358,32 @@ export const createActivationStore = (
 			const created = saveRequest({ id: accountId, role: 'customer' }, number, aiEnabled, { create: true });
 			return requestById(created.id);
 		},
+		activateFree(actor: Actor, id: string, revision: number) {
+			const operator = requireRole(actor, 'operator');
+			return transaction(() => {
+				const request = editableRequest(id, revision);
+				if (request.archivedAt !== null || request.approvedAt !== null)
+					throw new ActivationError('billing_conflict', 'Selecione uma instância pendente.');
+				if (stripe.managesBilling(id) || stripe.numberLocked(request.whatsappNumber))
+					throw new ActivationError('billing_conflict', 'Há uma assinatura ou Checkout em andamento. Aguarde a expiração antes de ativar sem cobrança.');
+				if (approvedNumber.get(request.whatsappNumber))
+					throw new ActivationError('number_taken', 'O número já está ativo em outra instância.');
+				const at = now();
+				approveRequest.run(at, operator, COMPLIMENTARY_ACCESS, id);
+				enqueue.run(randomUUID(), id, at);
+				return requestById(id);
+			});
+		},
 		...activationOperations({
 			transaction, now, requestById, editableRequest, checkAvailable,
 			queued(id) {
 				const row = byActivation.get(id);
 				return row && decodeJob(row);
 			},
-			taken: number => Boolean(approvedNumber.get(number)),
+			taken: number => Boolean(approvedNumber.get(number)) || stripe.numberLocked(number),
+			stripeManaged: stripe.managesBilling,
+			stripeCanceled: id => Boolean(stripe.current(id)?.canceled),
+			stripeOpen: id => stripe.current(id)?.closedAt === null,
 			changeRequest: (...args) => changeRequest.run(...args),
 			updateSubscription: (...args) => updateSubscription.run(...args),
 			resetPairing: id => resetPairing.run(id),

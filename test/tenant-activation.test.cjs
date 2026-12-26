@@ -251,6 +251,36 @@ test('queue failure rolls back the approval and leaves the request retryable', t
 	assert.equal(store.listProvisioningQueue(operator).length, 1);
 });
 
+test('Stripe migration from v2 preserves a paid legacy period without creating a reservation', t => {
+	const { open, file } = setup(t);
+	const initial = open();
+	const pending = initial.submit(customer, number, true);
+	const { request, job } = initial.approve(operator, pending.id, number, paidThrough, true);
+	const claim = initial.claimPairing(operator, request.id, false);
+	assert.ok(claim);
+	initial.markPairingStarted(operator, request.id, claim.lease);
+	const before = initial.operatorInstance(operator, request.id);
+	const db = new DatabaseSync(file);
+	try {
+		// Remove only the additive v3 schema to get a paid v2 fixture.
+		db.exec('DROP TABLE stripe_paid_invoice; DROP TABLE stripe_checkout; PRAGMA user_version=2');
+		const result = open();
+		assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+		assert.deepEqual(result.operatorInstance(operator, request.id), before);
+		assert.equal(result.customerStatus(customer, request.id).paidThrough, paidThrough);
+		assert.equal(result.customerPairing(customer, request.id).id, job.id);
+		assert.equal(result.claimPairing(operator, request.id, false), null);
+		assert.equal(result.stripe.current(request.id), undefined);
+		assert.throws(() => result.stripe.reserve(customer.id, request.id, {
+			priceId: 'price_synthetic', amount: 4990, live: false,
+		}), { code: 'billing_conflict' });
+		assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stripe_checkout').get().count, 0);
+		assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stripe_paid_invoice').get().count, 0);
+	} finally {
+		db.close();
+	}
+});
+
 test('two processes approving the same request enqueue exactly one provisioning job', async t => {
 	const { open, file } = setup(t);
 	const store = open();
@@ -423,7 +453,7 @@ test('old databases upgrade, restore from offline copies and remain readable on 
 		bot.close();
 		for (const db of [file, assistant]) {
 			const check = new DatabaseSync(db);
-			assert.equal(check.prepare('PRAGMA user_version').get().user_version, 1);
+			assert.equal(check.prepare('PRAGMA user_version').get().user_version, db === file ? 4 : 1);
 			assert.equal(
 				check.prepare('PRAGMA integrity_check').get().integrity_check,
 				'ok'
@@ -458,7 +488,55 @@ test('old databases upgrade, restore from offline copies and remain readable on 
 		}
 	}
 	const newer = new DatabaseSync(file);
-	newer.exec('PRAGMA user_version=2');
+	newer.exec('PRAGMA user_version=5');
 	newer.close();
 	assert.throws(() => createActivationStore(file), /incompatível/);
+});
+
+test('a replacement retains one subscription and retires only after Stripe confirms the final paid cycle', t => {
+	const { open } = setup(t);
+	let clock = openedAt;
+	const store = open(() => clock);
+	const pending = store.create(customer, number, true);
+	const offer = { priceId: 'price_test', amount: 4990, live: false };
+	const attempt = store.stripe.reserve(customer.id, pending.id, offer);
+	const link = { live: false, subscriptionId: 'sub_test', customerId: 'cus_test' };
+	store.stripe.observe(attempt.id, { ...link, invoice: { id: 'in_one', from: openedAt, through: paidThrough } });
+	const rev = store.controls(customer, pending.id).revision;
+	const competing = store.create(other, newNumber, true);
+	const lock = store.stripe.reserve(other.id, competing.id, offer);
+	assert.throws(() => store.replaceNumber(customer, pending.id, rev, newNumber), { code: 'number_taken' });
+	assert.equal(store.stripe.current(pending.id).id, attempt.id);
+	store.stripe.observe(lock.id, { live: false, closed: 'expired' });
+	const next = store.replaceNumber(customer, pending.id, rev, newNumber);
+	assert.equal(store.stripe.numberLocked(number), false);
+	assert.equal(store.stripe.numberLocked(newNumber), true);
+	assert.throws(() => store.stripe.reserve(other.id, competing.id, offer), { code: 'number_taken' });
+	assert.equal(store.customerPairing(customer, pending.id), null);
+	assert.equal(store.customerPairing(customer, next).whatsappNumber, newNumber);
+	assert.equal(store.listProvisioningQueue(operator).length, 1);
+	const end = paidThrough + 28 * 86400000;
+	store.stripe.observe(attempt.id, { ...link, invoice: { id: 'in_two', from: paidThrough, through: end } });
+	assert.equal(store.customerStatus(customer, next).paidThrough, end);
+	assert.equal(store.operatorInstance(operator, pending.id).paidThrough, paidThrough);
+	const renewal = store.controls(operator, next);
+	assert.equal(store.cancellationTarget(operator, next, renewal.revision).id, attempt.id);
+	store.stripe.observe(attempt.id, { ...link, cancelAt: end });
+	const moved = store.replaceNumber(operator, next, renewal.revision, number);
+	assert.equal(store.controls(customer, moved).endsAt, end);
+	clock = end;
+	store.archiveEndedSubscriptions();
+	assert.ok(store.customerStatus(customer, moved));
+	clock = end - 1;
+	store.stripe.observe(attempt.id, { ...link, closed: 'subscription', canceled: true });
+	store.archiveEndedSubscriptions();
+	assert.ok(store.customerStatus(customer, moved));
+	clock = end;
+	const reopened = open(() => clock);
+	reopened.archiveEndedSubscriptions();
+	reopened.archiveEndedSubscriptions();
+	assert.equal(reopened.customerStatus(customer, moved), null);
+	assert.equal(reopened.listProvisioningQueue(operator).length, 0);
+	const archived = reopened.operatorInstance(operator, moved);
+	assert.throws(() => reopened.operatorArchive(operator, moved, archived.revision, false), { code: 'billing_conflict' });
 });

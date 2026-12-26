@@ -23,6 +23,7 @@ import {
 	Refresh,
 	Status,
 } from '../ui';
+import { InstanceActions } from '../InstanceActions';
 import { Connection } from './Connection';
 
 export async function loadInstances({ request, params }: LoaderFunctionArgs) {
@@ -60,7 +61,7 @@ function ActivationForm({
 				url,
 				{
 					number: fields.get('number'),
-					aiEnabled: fields.has('ai'),
+					aiEnabled: item?.activation.aiEnabled ?? true,
 				},
 				controller.signal
 			);
@@ -89,18 +90,6 @@ function ActivationForm({
 			<p id="number-hint" className="field-hint">
 				Inclua o código do país e o DDD.
 			</p>
-			<label className="check-option">
-				<input
-					type="checkbox"
-					name="ai"
-					defaultChecked={item?.activation.aiEnabled}
-					disabled={saving}
-				/>
-				<span>
-					<strong>Adicional de IA</strong>
-					<small>Inclui o comando de IA por R$ 15/mês.</small>
-				</span>
-			</label>
 			{error && (
 				<p role="alert" className="error">
 					{error}
@@ -138,9 +127,9 @@ export function NewInstancePage() {
 				description="Vincule um número do WhatsApp à sua conta."
 			/>
 			<section className="surface form-surface">
-				<h2>Plano Kozz</h2>
+				<h2>Kozz Connect + MCP</h2>
 				<p className="muted">
-					R$ 20 por mês para cada número. O pagamento é feito por Pix.
+					R$ 49,90 por mês por número, com IA incluída. A cobrança recorrente é feita pelo Stripe.
 				</p>
 				<ActivationForm onSave={id => navigate(instancePath(id))} />
 			</section>
@@ -156,6 +145,7 @@ const aiLabels = {
 };
 
 function InstanceDetail({ entry }: { entry: InstanceDetails }) {
+	const navigate = useNavigate();
 	const [editing, setEditing] = useState(false);
 	const { revalidate, state } = useRevalidator();
 	const { activation, price, aiStatus, billingStatus } = entry;
@@ -176,7 +166,7 @@ function InstanceDetail({ entry }: { entry: InstanceDetails }) {
 			<dl className="details-grid">
 				<div>
 					<dt>Mensalidade</dt>
-					<dd>{price}/mês</dd>
+					<dd>{price}{!entry.complimentary && '/mês'}</dd>
 				</div>
 				<div>
 					<dt>IA</dt>
@@ -184,8 +174,8 @@ function InstanceDetail({ entry }: { entry: InstanceDetails }) {
 				</div>
 				{activation.paidThrough && (
 					<div>
-						<dt>Vigência até</dt>
-						<dd>{dateText(activation.paidThrough)}</dd>
+						<dt>Vigência</dt>
+						<dd>{entry.complimentary ? 'Sem vencimento' : dateText(activation.paidThrough)}</dd>
 					</div>
 				)}
 			</dl>
@@ -206,10 +196,10 @@ function InstanceDetail({ entry }: { entry: InstanceDetails }) {
 						</div>
 					) : (
 						<div className="detail-section">
-							<p>O QR fica disponível depois da confirmação do Pix.</p>
+						<p>O QR de pareamento fica disponível depois que o Stripe confirma o pagamento.</p>
 							<div className="form-actions">
 								<Link className="button primary" to={paymentPath(activation.id)}>
-									Ver instruções do Pix <ArrowRight size={16} aria-hidden="true" />
+								Ir para Pagamentos <ArrowRight size={16} aria-hidden="true" />
 								</Link>
 								<button
 									className="button secondary"
@@ -222,6 +212,16 @@ function InstanceDetail({ entry }: { entry: InstanceDetails }) {
 						</div>
 					)}
 				</>
+			)}
+			{!editing && entry.controls && (
+				<InstanceActions key={entry.controls.revision} controls={entry.controls} number={activation.whatsappNumber}
+					run={async (action, body) => {
+						const result = await request<{ id?: string }>(activationApi(activation.id) + '/' + action, body);
+						if (result.id) await navigate(instancePath(result.id), { replace: true });
+						else if (action === 'remove') await navigate('/instancias/', { replace: true });
+						else await revalidate();
+					}}
+				/>
 			)}
 		</section>
 	);

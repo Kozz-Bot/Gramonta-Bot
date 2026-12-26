@@ -15,14 +15,13 @@ const { accountAiStatus, tenantAiAllowed, useTenantAiEntitlement } = require(
 	path.join(appBuild, 'Services/TenantActivation/entitlements')
 );
 
-test('the configured account manages Pix without an instance and an approved owner number stays a customer', async t => {
+test('the configured account manages legacy activation and an approved owner number stays a customer', async t => {
 	const cwd = process.cwd();
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kozz-portal-'));
 	process.chdir(dir);
 	const settings = {
 		WPP_OWNER_PHONE: '+12025550197',
-		WPP_SUBSCRIPTION_PIX_KEY: 'pix-sintetico',
-		WPP_SUBSCRIPTION_WHATSAPP: '+5511000000009',
+		KOZZ_LEGACY_MANUAL_BILLING: 'true',
 	};
 	const original = Object.keys(settings).map(key => [key, process.env[key]]);
 	original.push(['WPP_OWNER_ACCOUNT_ID', process.env.WPP_OWNER_ACCOUNT_ID]);
@@ -105,23 +104,18 @@ test('the configured account manages Pix without an instance and an approved own
 	const customer = header.split(';')[0];
 	const phone = settings.WPP_OWNER_PHONE;
 	const activationUrl = '/conta/api/activation';
-	const base = await (
-		await request(activationUrl, { number: phone, price: 0 }, customer)
-	).json();
-	assert.equal(base.activation.status, 'pending');
-	assert.equal(base.activation.aiEnabled, false);
-	assert.match(base.price, /20,00/);
 	const withAi = await (
 		await request(
 			activationUrl,
-			{ number: phone, aiEnabled: true, price: 0 },
+			{ number: phone, aiEnabled: false, price: 0 },
 			customer
 		)
 	).json();
 	assert.equal(withAi.activation.aiEnabled, true);
+	assert.equal(withAi.activation.status, 'pending');
 	assert.equal(withAi.aiStatus, 'pending');
-	assert.match(withAi.price, /35,00/);
-	assert.equal(withAi.payment.key, settings.WPP_SUBSCRIPTION_PIX_KEY);
+	assert.match(withAi.price, /49,90/);
+	assert.equal('payment' in withAi, false);
 	const adminUrl = '/api/tenant-activations';
 	assert.equal(
 		(
@@ -178,6 +172,7 @@ test('the configured account manages Pix without an instance and an approved own
 	).json();
 	assert.equal(lookup.pending[0].email, credentials.email);
 	assert.equal(lookup.pending[0].aiEnabled, true);
+	assert.match(lookup.pending[0].price, /49,90/);
 	const paidThrough = Date.now() + 31 * 86_400_000;
 	const approval = {
 		id: withAi.activation.id,
@@ -207,7 +202,7 @@ test('the configured account manages Pix without an instance and an approved own
 	assert.equal(state.activation.status, 'approved');
 	assert.equal(state.activation.aiEnabled, true);
 	assert.equal(state.aiStatus, 'active');
-	assert.equal(state.payment, null);
+	assert.equal('payment' in state, false);
 	process.env.WPP_OWNER_PHONE = settings.WPP_OWNER_PHONE;
 	assert.equal((await request(adminUrl, undefined, customer)).status, 401);
 	const secondNumber = '+5511000000002';
@@ -215,23 +210,23 @@ test('the configured account manages Pix without an instance and an approved own
 		await request('/conta/api/activations', { number: secondNumber }, customer)
 	).json();
 	assert.equal(second.activation.status, 'pending');
-	assert.equal(second.activation.aiEnabled, false);
+	assert.equal(second.activation.aiEnabled, true);
+	assert.match(second.price, /49,90/);
 	assert.notEqual(second.activation.id, withAi.activation.id);
 	const secondUrl = `/conta/api/activations/${second.activation.id}`;
 	assert.equal(
 		(await request(`${secondUrl}/instance`, undefined, customer)).status,
 		200
 	);
-	assert.equal(
-		(await request(secondUrl, { number: secondNumber }, customer)).status,
-		200
-	);
+	const editedSecond = await request(secondUrl, { number: secondNumber, aiEnabled: false }, customer);
+	assert.equal(editedSecond.status, 200);
+	assert.equal((await editedSecond.json()).activation.aiEnabled, true);
 	const newState = await (await request(stateUrl, undefined, customer)).json();
 	assert.deepEqual(
 		newState.activations.map(item => [item.activation.id, item.aiStatus]),
 		[
 			[withAi.activation.id, 'active'],
-			[second.activation.id, 'not_included'],
+			[second.activation.id, 'pending'],
 		]
 	);
 	const readPage = async page => {
@@ -253,8 +248,10 @@ test('the configured account manages Pix without an instance and an approved own
 	assert.equal(detail.activation.whatsappNumber, secondNumber);
 	assert.equal('payment' in detail, false);
 	const { payments } = await readPage('payments');
-	assert.equal(payments[0].payment, null);
-	assert.equal(payments[1].payment.key, settings.WPP_SUBSCRIPTION_PIX_KEY);
+	assert.equal(payments[0].stripeAction, null);
+	assert.match(payments[0].price, /49,90/);
+	assert.match(payments[1].price, /49,90/);
+	assert.equal(payments[1].stripeAction, null);
 	assert.equal(
 		(await request('/conta/api/desconhecida', undefined, customer)).status,
 		404
@@ -313,6 +310,13 @@ test('the configured account manages Pix without an instance and an approved own
 	const { record } = await created.json();
 	assert.equal(record.status, 'pending');
 	assert.equal(record.email, 'outra@example.invalid');
+	const legacy = await request('/conta/api/activations/' + record.id, {
+		number: record.whatsappNumber, aiEnabled: true,
+	}, anotherCookie);
+	assert.equal(legacy.status, 200);
+	const legacyState = await legacy.json();
+	assert.equal(legacyState.activation.aiEnabled, false);
+	assert.match(legacyState.price, /20,00/);
 	const filtered = await request(adminRecords + '?q=outra&filter=pending', undefined, owner);
 	assert.equal(filtered.status, 200);
 	assert.ok((await filtered.json()).records.some(item => item.id === record.id));
@@ -345,6 +349,43 @@ test('the configured account manages Pix without an instance and an approved own
 	assert.equal((await anotherInstance(replacement.id)).status, 404);
 	assert.equal((await write(adminRecords + '/' + replacement.id + '/restore', { revision: hidden.revision })).status, 200);
 	assert.equal((await anotherInstance(replacement.id)).status, 200);
+	const complimentary = await write(adminRecords, {
+		email: 'outra@example.invalid', number: '+5511000000015', aiEnabled: true,
+	});
+	const { record: pendingFree } = await complimentary.json();
+	assert.equal(pendingFree.canActivateFree, true);
+	const grant = adminRecords + '/' + pendingFree.id + '/activate-free';
+	const grantBody = { revision: pendingFree.revision };
+	assert.equal((await request(grant, grantBody, anotherCookie, auth.csrf)).status, 401);
+	assert.equal((await request(grant, grantBody, owner)).status, 403);
+	assert.equal((await write(grant, {})).status, 400);
+	const granted = await write(grant, grantBody);
+	assert.equal(granted.status, 200);
+	const free = (await granted.json()).record;
+	assert.equal(free.complimentary, true);
+	assert.equal(free.canActivateFree, false);
+	assert.equal(free.status, 'current');
+	assert.equal((await write(grant, grantBody)).status, 409);
+	assert.equal((await write(grant, { revision: free.revision })).status, 409);
+	const details = await (await anotherInstance(free.id)).json();
+	assert.equal(details.aiStatus, 'active');
+	assert.equal(details.price, 'Sem cobrança');
+	assert.equal(details.complimentary, true);
+	const swap = adminRecords + '/' + free.id + '/replace-number';
+	const change = { number: '+5511000000016', revision: free.revision };
+	assert.equal((await request(swap, change, anotherCookie, auth.csrf)).status, 401);
+	assert.equal((await request(swap, change, owner)).status, 403);
+	const move = await write(swap, change);
+	assert.equal(move.status, 201);
+	const newId = (await move.json()).id;
+	assert.equal((await anotherInstance(free.id)).status, 404);
+	const newDetails = await (await anotherInstance(newId)).json();
+	assert.equal(newDetails.complimentary, true);
+	const remove = '/conta/api/activations/' + newId + '/remove';
+	const body = { revision: newDetails.controls.revision };
+	assert.equal((await request(remove, body, owner)).status, 404);
+	assert.equal((await request(remove, body, anotherCookie)).status, 200);
+	assert.equal((await anotherInstance(newId)).status, 404);
 });
 
 test('login and registration use the same account routes and display validation errors', async t => {

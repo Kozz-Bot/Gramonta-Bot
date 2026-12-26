@@ -1,3 +1,7 @@
+// The v3 store and paired workers require a finite millisecond deadline.
+// Reserve the maximum JS Date for owner grants. Never render it as a renewal.
+export const COMPLIMENTARY_ACCESS = 8_640_000_000_000_000;
+
 type Subscription = {
 	status?: 'pending' | 'approved';
 	paidThrough?: number | null;

@@ -4,7 +4,7 @@ import { Link, NavLink, useRevalidator, useRouteError } from 'react-router';
 import { instancePath, type InstanceDetails } from './api';
 
 export const billingLabels = {
-	pending: 'Pix pendente',
+	pending: 'Pagamento pendente',
 	current: 'Em vigência',
 	expired: 'Vencida',
 };
@@ -100,7 +100,7 @@ export function RouteFailure() {
 }
 
 export function EmptyInstances({
-	message = 'Cadastre um número do WhatsApp. Você poderá vinculá-lo depois da confirmação do Pix.',
+	message = 'Cadastre um número do WhatsApp. Você poderá vinculá-lo após a confirmação do pagamento.',
 }: {
 	message?: string;
 }) {

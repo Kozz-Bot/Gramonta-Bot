@@ -68,3 +68,58 @@ export function activationV1(db: DatabaseSync) {
 			) STRICT;
 `);
 }
+
+export function activationV2(db: DatabaseSync) {
+	db.exec(`
+		CREATE TABLE module_tokens (
+			id TEXT PRIMARY KEY,
+			activation_id TEXT NOT NULL REFERENCES activation_requests(id),
+			account_id TEXT NOT NULL,
+			digest TEXT NOT NULL UNIQUE,
+			created_at INTEGER NOT NULL,
+			revoked_at INTEGER
+		) STRICT;
+		CREATE INDEX module_token_owner ON module_tokens(activation_id,account_id);
+		CREATE VIEW gateway_module_tokens AS
+			SELECT t.id, t.digest, t.activation_id, t.account_id, a.paid_through
+			FROM module_tokens t JOIN activation_requests a
+			ON a.id=t.activation_id AND a.account_id=t.account_id
+			WHERE t.revoked_at IS NULL AND a.archived_at IS NULL
+			AND a.approved_at IS NOT NULL
+			AND NOT EXISTS (SELECT 1 FROM managed_zapo WHERE activation_id=a.id);
+	`);
+}
+
+export function activationV3(db: DatabaseSync) {
+	db.exec(`
+		CREATE TABLE stripe_checkout (
+			id TEXT PRIMARY KEY NOT NULL,
+			activation_id TEXT NOT NULL REFERENCES activation_requests(id),
+			number TEXT NOT NULL,
+			price_id TEXT NOT NULL,
+			amount INTEGER NOT NULL,
+			live INTEGER NOT NULL CHECK (live IN (0, 1)),
+			created_at INTEGER NOT NULL,
+			session_id TEXT UNIQUE,
+			subscription_id TEXT UNIQUE,
+			customer_id TEXT,
+			closed_at INTEGER
+		) STRICT;
+		CREATE UNIQUE INDEX stripe_open_instance ON stripe_checkout(activation_id) WHERE closed_at IS NULL;
+		CREATE UNIQUE INDEX stripe_open_number ON stripe_checkout(number) WHERE closed_at IS NULL;
+		CREATE INDEX stripe_instance_history ON stripe_checkout(activation_id, created_at);
+		CREATE TABLE stripe_paid_invoice (
+			id TEXT PRIMARY KEY NOT NULL,
+			checkout_id TEXT NOT NULL REFERENCES stripe_checkout(id),
+			paid_through INTEGER NOT NULL
+		) STRICT;
+	`);
+}
+
+export function activationV4(db: DatabaseSync) {
+	db.exec(`
+		ALTER TABLE stripe_checkout ADD COLUMN cancel_at INTEGER;
+		ALTER TABLE stripe_checkout ADD COLUMN canceled INTEGER NOT NULL DEFAULT 0 CHECK (canceled IN (0,1));
+		CREATE INDEX stripe_canceled ON stripe_checkout(activation_id) WHERE canceled = 1;
+	`);
+}

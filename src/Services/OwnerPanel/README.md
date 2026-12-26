@@ -63,21 +63,16 @@ usam `session`, `overview`, `activations`, `activations/:id` e `payments`.
 `npm run check:dashboard` confere os tipos do frontend. `npm run build`
 compila o bot e gera os arquivos estáticos em `dist/Services/OwnerPanel/public/painel-assets/`.
 
-Cada instância custa R$ 20 por mês. O adicional opcional do comando de IA
-custa R$ 15 por mês para o número selecionado. O responsável informa
-`WPP_SUBSCRIPTION_PIX_KEY` e `WPP_SUBSCRIPTION_WHATSAPP` (formato internacional
-com `+`) na configuração privada do processo. Com os dois valores configurados, o cliente vê as
-instruções e pode enviar o comprovante ao contato do responsável no WhatsApp.
-
-Depois de confirmar o crédito, o proprietário abre **Gestão de instâncias** em
-seu painel privado, busca o número ou o e-mail, abre a instância e seleciona a
-data de vigência em **Aprovar Pix**.
-A confirmação registra o pagamento e enfileira a ativação uma única vez. O
-cliente vê o pagamento aprovado e o estado da instância. Quando existe um
-vínculo no gerenciador, a página acompanha a conexão do WhatsApp.
+Novas ativações solicitadas pelo cliente usam o plano Kozz Connect + MCP,
+com IA incluída, a R$ 49,90 por mês por número. Instâncias existentes sem
+IA mantêm o plano legado; alterações de número pelo cliente não mudam o plano.
+Em **Pagamentos**, o cliente abre o Checkout da instância, confirma a
+assinatura no Stripe e volta ao painel. Somente uma fatura confirmada pelo
+Stripe libera o pareamento. O portal Stripe reúne faturas, métodos de
+pagamento e cancelamento. Consulte o [guia de operação da cobrança](../TenantActivation/STRIPE.md).
 
 Para cada número aprovado, a fila cria um processo de pareamento ZAPO
-isolado no PM2. A tela da instância acompanha a confirmação do Pix. Em
+isolado no PM2. A tela da instância acompanha a confirmação do pagamento. Em
 **Instâncias**, abra o número aprovado em um computador
 ou em outra tela. No telefone desse número, abra **Dispositivos conectados**,
 toque em **Conectar dispositivo** e escaneie o QR com a câmera do WhatsApp.
@@ -98,7 +93,7 @@ O bot de cliente registra o catálogo completo de comandos no seu próprio
 namespace. `!help` mostra os usos e o Kozz Automate controla os comandos
 por instância. `!ai` é registrado com o adicional vigente e atua no chat de
 origem. Ao vencer a mensalidade, os dois processos encerram e conservam a
-sessão. A gestão permite renovar a vigência da instância.
+sessão. A renovação confirmada pelo Stripe atualiza a vigência automaticamente.
 
 Os comandos de dono exigem a própria conta do WhatsApp conectado. Uma chave
 do Kozz Automate tem identidade própria. Em **Kozz Automate → Mídias dos
@@ -128,11 +123,13 @@ infraestrutura do Gramonta.
 ### Gestão de instâncias
 
 - **Nova instância** cadastra um número para uma conta existente. O pedido fica
-  pendente até a confirmação do Pix.
+  pendente até a confirmação do pagamento.
 - **Gerenciar** abre o número, o e-mail, o plano, a vigência e o estado da conexão.
-  O proprietário pode editar o número e o adicional de IA e ajustar a vigência
-  de pedidos aprovados. Os processos de clientes aplicam o plano e a vigência no
-  próximo ciclo da fila.
+  **Ativar sem cobrança** concede acesso sem vencimento a pedidos pendentes
+  elegíveis. A ação é exclusiva da conta proprietária.
+- **Cancelar assinatura** encerra a renovação. Após o fim do período pago e a
+  confirmação da Stripe, a instância sai da conta. O cliente pode gerenciar
+  somente suas próprias instâncias em **Instâncias**.
 - A troca de um número aprovado transfere a vigência para o novo número e cria
   seu próprio QR. O registro antigo fica acessível no filtro **Arquivadas** e
   conserva os dados e credenciais originais. Seu plano já foi transferido para
