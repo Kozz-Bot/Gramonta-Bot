@@ -24,6 +24,7 @@ allowed() {
 	case "$1" in
 		.*/*|*/.*|*/node_modules/*|*/dist/*|src/Handlers/*.json) return 1 ;;
 		package.json|package-lock.json|bun.lock|tsconfig.json|.babelrc|vitest.config.ts|scripts/install-background-model.cjs|patches/youtube-search+1.1.6.patch) return 0 ;;
+		vendor/kozz-module-maker-*.tgz|vendor/kozz-types-*.tgz) return 0 ;;
 		src/*|test/*|dashboard/*|panel/*)
 			case "$1" in
 				*.ts|*.tsx|*.mts|*.js|*.mjs|*.cjs|*.css|*.html|*.svg|*/tsconfig.json) return 0 ;;
@@ -83,17 +84,12 @@ build_with_aliases() {
 (
 	cd "$app"
 	"${isolated[@]}" bun install --frozen-lockfile --linker hoisted
-	# Bun materializes file: packages. Use the canonical sources (and their own
-	# dependencies) just as the runtime and the framework's npm installs do.
-	for package in kozz-types kozz-module-maker; do
-		test -f "node_modules/$package/package.json"
-		rm -rf -- "node_modules/$package"
-		ln -s "../../../framework/$package" "node_modules/$package"
-	done
+	# Keep the installed SDK and types as shipped, as on the VPS.
 	"${isolated[@]}" node -e 'if (require("yasms/package.json").version !== "1.0.2") process.exit(1)'
 	"${isolated[@]}" ./node_modules/.bin/tsc --noEmit
 	npm_run check:dashboard
 	npm_run build
+	"${isolated[@]}" node --test test/runtime-start.test.cjs
 	test -s dist/tenant-worker.js
 	test -s dist/Services/OwnerPanel/public/painel-assets/index.html
 	# Fetch the public, checksum-pinned CPU test asset; never reuse the host's model.
