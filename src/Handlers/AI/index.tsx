@@ -903,6 +903,6 @@ export const startAIHandler = (tenant = false) => {
 	}).resources.upsertResource('help', () => tenant
 		? <Line>Use !ai seguido de uma pergunta ou pedido. Tente !ai explique a diferença entre clima e tempo.</Line>
 		: <Help />);
-	if (process.env.KOZZ_TENANT_ID) instance.use(useTenantAiEntitlement);
+	if (process.env.KOZZ_TENANT_ID || process.env.KOZZ_TOKEN) instance.use(useTenantAiEntitlement);
 	return instance;
 };

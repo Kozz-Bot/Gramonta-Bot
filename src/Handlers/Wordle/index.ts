@@ -7,6 +7,7 @@ import {
 	wordleLossSticker,
 	wordleWinSticker,
 } from 'src/Services/Automate/command-media-catalog';
+import { savedMediaReadPath } from 'src/Utils/savedMedia';
 import {
 	EmptyQuery,
 	GameOver,
@@ -55,7 +56,7 @@ const guess = createMethod('fallback', async requester => {
 
 		if (game.win) {
 			const recebaGnoseSticker = await fs
-				.readFile(wordleWinSticker)
+				.readFile(savedMediaReadPath(wordleWinSticker))
 				.catch(() => null);
 
 			if (recebaGnoseSticker)
@@ -85,9 +86,9 @@ const guess = createMethod('fallback', async requester => {
 
 			if (tries === 6) {
 				requester.reply(`A palavra era ${game.word}`);
-				const loss = await fs.readFile(wordleLossSticker).catch(() => null);
+				const loss = await fs.readFile(savedMediaReadPath(wordleLossSticker)).catch(() => null);
 				const sticker =
-					loss ?? (await fs.readFile(legacyWordleLoss).catch(() => null));
+					loss ?? (await fs.readFile(savedMediaReadPath(legacyWordleLoss)).catch(() => null));
 
 				if (sticker)
 					requester.reply.withSticker({

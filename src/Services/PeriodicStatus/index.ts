@@ -6,7 +6,7 @@ import { createStatusStore } from './store';
 import { groupDestinations, periodicGroups } from './groups';
 
 export const startPeriodicStatus = (boundary = 'kozz-zapo', groupsOnly = false) => {
-	const providers = groupsOnly
+	const providers = groupsOnly && !(process.env.KOZZ_TOKEN && process.env.KOZZ_MODULE_STATE_DIR)
 		? createStatusProviders(path.resolve('media/saved/periodic'))
 		: statusProviders;
 	validateSlots(statusSchedule, providers);
