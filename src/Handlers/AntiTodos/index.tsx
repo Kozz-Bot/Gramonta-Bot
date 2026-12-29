@@ -10,8 +10,9 @@ import { Changed, Feedback, Help } from './messages';
 import { antiTodosEnabled, toggleAntiTodos } from './store';
 
 import { taggedSticker } from 'src/Services/Automate/command-media-catalog';
+import { savedMediaReadPath } from 'src/Utils/savedMedia';
 
-const sticker = () => readFileSync(taggedSticker);
+const sticker = () => readFileSync(savedMediaReadPath(taggedSticker));
 const writtenMention = /(?:^|[^\p{L}\p{N}_@])@todos(?![\p{L}\p{N}_])/iu;
 
 const toggle = createMethod('default', requester => {

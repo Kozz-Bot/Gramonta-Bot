@@ -9,7 +9,7 @@ const { test } = require('node:test');
 const { Server } = require('socket.io');
 
 const project = path.resolve(__dirname, '..');
-const expected = ['8ball', 'ban', 'faladores', 'group-membership', 'help', 'mute', 'ping', 'reaction-payload-listener', 's'];
+const expected = ['8ball', 'ban', 'faladores', 'group-membership', 'help', 'mute', 'ping', 'reaction-payload-listener', 's', 'save'];
 
 function sandbox(t) {
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'gramonta-runtime-'));
@@ -44,7 +44,8 @@ test('Runtime starts with only its external env and replies on the authenticated
 	assert.equal(server.address().address, '127.0.0.1');
 	const endpoint = `http://127.0.0.1:${server.address().port}`;
 	const envFile = path.join(directory, 'module.env');
-	fs.writeFileSync(envFile, `KOZZ_GATEWAY_URL=${endpoint}\nKOZZ_TOKEN=${token}\n`, { mode: 0o600 });
+	const state = path.join(directory, 'state');
+	fs.writeFileSync(envFile, `KOZZ_GATEWAY_URL=${endpoint}\nKOZZ_TOKEN=${token}\nKOZZ_MODULE_STATE_DIR=${state}\n`, { mode: 0o600 });
 	const env = { HOME: directory, PATH: process.env.PATH, LANG: 'C.UTF-8', GATEWAY_URL: 'http://127.0.0.1:9' };
 	const child = spawn(process.execPath, [`--env-file=${envFile}`, 'dist/index.js'], { cwd: app, env });
 	t.after(() => child.kill());
@@ -80,6 +81,49 @@ test('Runtime starts with only its external env and replies on the authenticated
 		assert.equal(reply.chatId, chatId);
 		assert.equal(reply.boundaryId, 'test');
 	}
+	const socket = registered.get('save');
+	const sticker = Buffer.from('personalized-sticker');
+	const group = 'test@g.us';
+	const command = {
+		module: 'save', method: 'fallback', query: 'tagged', namedArgs: {},
+		boundaryId: 'test', boundaryName: 'kozz-zapo', namespace: 'default',
+		message: {
+			id: 'save-1', from: 'test-user', to: group, chatId: group,
+			contact: { id: 'test-user' }, timestamp: Date.now(), boundaryId: 'test',
+			boundaryName: 'kozz-zapo', namespace: 'default', body: '!save tagged',
+			fromHostAccount: false,
+			quotedMessage: { media: { transportType: 'b64', mimeType: 'image/webp', data: sticker.toString('base64') } },
+		},
+	};
+	const save = async (fromHostAccount, query = 'tagged', media = command.message.quotedMessage.media) => {
+		const response = once(socket, 'reply_with_text', { signal: AbortSignal.timeout(5000) });
+		socket.emit('command', { ...command, query, message: { ...command.message, fromHostAccount, quotedMessage: { media } } });
+		return (await response)[0].body;
+	};
+	const relativeMedia = 'media/saved/tagged.webp';
+	const persistent = path.join(state, relativeMedia);
+	assert.match(await save(false), /Apenas a conta conectada/);
+	assert.equal(fs.existsSync(persistent), false);
+	assert.match(await save(true), /Arquivo salvo/);
+	assert.match(await save(true, 'periodic monday-noon', { transportType: 'b64', mimeType: 'image/png', data: sticker.toString('base64') }), /Arquivo salvo/);
+	assert.deepEqual(fs.readFileSync(persistent), sticker);
+	assert.equal(fs.existsSync(path.join(app, relativeMedia)), false);
+
+	const next = path.join(directory, 'next-revision');
+	fs.mkdirSync(path.join(next, 'media/saved'), { recursive: true });
+	fs.writeFileSync(path.join(next, relativeMedia), 'bundled-sticker');
+	fs.writeFileSync(path.join(next, 'media/saved/other.webp'), 'bundled-only');
+	const readNext = spawnSync(process.execPath, [`--env-file=${envFile}`, '-e', `
+		const fs = require('node:fs');
+		const { savedMediaReadPath } = require(${JSON.stringify(path.join(project, 'dist/Utils/savedMedia'))});
+		const { createMediaProvider } = require(${JSON.stringify(path.join(project, 'dist/Services/PeriodicStatus/mediaCatalog'))});
+		const read = file => fs.readFileSync(savedMediaReadPath('media/saved/' + file), 'utf8');
+		createMediaProvider('monday-noon.png', null)().then(({ media }) => {
+			process.stdout.write(JSON.stringify([read('tagged.webp'), read('other.webp'), Buffer.from(media.data, 'base64').toString()]));
+		});
+	`], { cwd: next, env, encoding: 'utf8', timeout: 5000 });
+	assert.equal(readNext.status, 0, readNext.stderr);
+	assert.deepEqual(JSON.parse(readNext.stdout), [sticker.toString(), 'bundled-only', sticker.toString()]);
 	assert.ok(!(stdout + stderr).includes(token), 'process logs must not contain the credential');
 
 	const rejected = spawn(process.execPath, ['dist/index.js'], {

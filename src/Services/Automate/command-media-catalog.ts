@@ -1,8 +1,8 @@
 import path from 'node:path';
 import type { CommandMediaSlot } from '../TenantActivation/dashboard-contracts';
 import { periodicMediaCatalog } from '../PeriodicStatus/mediaCatalog';
+import { savedMediaDirectory as directory } from '../../Utils/savedMedia';
 
-const directory = 'media/saved';
 export const taggedSticker = path.join(directory, 'tagged.webp');
 export const wordleWinSticker = path.join(directory, 'receba-gnose.webp');
 export const wordleLossSticker = path.join(directory, 'entregue_a_gnose.webp');

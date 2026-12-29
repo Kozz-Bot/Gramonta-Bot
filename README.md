@@ -21,7 +21,11 @@ As agendas `GRAMONTA_PERIODIC_STATUS` (somente grupos cadastrados) e
 habilitadas apenas após a migração do estado, sem executar em dois hosts.
 
 Em publicações GitHub, o Gramonta usa o diretório persistente do Runtime para
-`.runtime/` e para os bancos JSON mantidos no código legado. Antes da migração,
+`.runtime/`, para os bancos JSON legados e para mídias salvas por `!save` pela
+conta conectada. Mídias personalizadas no estado prevalecem sobre os arquivos
+do checkout. Para migrar mídias de uma instalação anterior, copie apenas os
+arquivos personalizados para `KOZZ_MODULE_STATE_DIR/media/saved/`, mantendo a
+subpasta `periodic/` e sem sobrescrever arquivos já migrados. Antes da migração,
 faça backup restaurável e confira a sessão existente do WhatsApp: deve estar
 conectada e registrada, sem QR pendente. Não copie a sessão para o módulo.
 

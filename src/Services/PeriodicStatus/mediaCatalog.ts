@@ -3,6 +3,7 @@ import path from 'node:path';
 import mime from 'mime-types';
 import type { StatusProvider } from './types';
 import { firstSeconds, probePeriodicVideo } from './video';
+import { savedMediaDirectory, savedMediaReadPath } from '../../Utils/savedMedia';
 
 export const periodicMediaDirectory = path.resolve(
 	__dirname,
@@ -83,7 +84,11 @@ export const createMediaProvider =
 	async () => {
 		if (path.basename(filename) !== filename)
 			throw new Error('Nome de arquivo de status inválido');
-		const source = path.join(options.directory || periodicMediaDirectory, filename);
+		const source = options.directory
+			? path.join(options.directory, filename)
+			: process.env.KOZZ_TOKEN && process.env.KOZZ_MODULE_STATE_DIR
+				? savedMediaReadPath(path.join(savedMediaDirectory, 'periodic', filename))
+				: path.join(periodicMediaDirectory, filename);
 		const mimeType = mime.lookup(filename);
 		if (!mimeType || !/^(image|video|audio)\//.test(mimeType))
 			throw new Error('Tipo de mídia de status inválido');

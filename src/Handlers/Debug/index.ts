@@ -2,6 +2,7 @@ import { createModule, createMethod } from 'kozz-module-maker';
 import fs from 'fs/promises';
 import path from 'node:path';
 import { wordleWinSticker } from 'src/Services/Automate/command-media-catalog';
+import { savedMediaReadPath } from 'src/Utils/savedMedia';
 
 const messageInfo = createMethod('default', async requester => {
 	if (process.env.KOZZ_TENANT_ID && !requester.message.fromHostAccount)
@@ -36,7 +37,7 @@ const messageInfo = createMethod('default', async requester => {
 
 	requester.reply(response);
 
-	const recebaGnoseSticker = await fs.readFile(wordleWinSticker).catch(() => null);
+	const recebaGnoseSticker = await fs.readFile(savedMediaReadPath(wordleWinSticker)).catch(() => null);
 	if (!recebaGnoseSticker) return;
 
 	requester.reply.withSticker({

@@ -3,9 +3,11 @@ import mime from 'mime-types';
 import fs from 'fs/promises';
 import path from 'node:path';
 import { periodicMediaCatalog } from '../../Services/PeriodicStatus/mediaCatalog';
+import { savedMediaWriteDirectory } from '../../Utils/savedMedia';
 
 const saveFile = createMethod('fallback', async requester => {
-	if (process.env.KOZZ_TENANT_ID && !requester.message.fromHostAccount)
+	const managed = process.env.KOZZ_TENANT_ID || process.env.KOZZ_TOKEN;
+	if (managed && !requester.message.fromHostAccount)
 		return requester.reply(
 			'Apenas a conta conectada pode salvar arquivos nesta instância.'
 		);
@@ -15,7 +17,7 @@ const saveFile = createMethod('fallback', async requester => {
 	if (media.data.length > 86 * 1024 * 1024)
 		return requester.reply('O arquivo deve ter até 64 MB.');
 	const query = requester.rawCommand?.query?.trim() ?? '';
-	const periodic = process.env.KOZZ_TENANT_ID && query.startsWith('periodic ');
+	const periodic = managed && query.startsWith('periodic ');
 	const fileName = periodic ? query.slice('periodic '.length).trim() : query;
 	if (!/^[\p{L}\p{N}][\p{L}\p{N}_ -]{0,79}$/u.test(fileName))
 		return requester.reply(
@@ -40,7 +42,7 @@ const saveFile = createMethod('fallback', async requester => {
 		destination = slot.filename;
 	}
 	try {
-		const directory = path.resolve('media/saved', periodic ? 'periodic' : '');
+		const directory = path.join(savedMediaWriteDirectory(), periodic ? 'periodic' : '');
 		await fs.mkdir(directory, { recursive: true, mode: 0o700 });
 		await fs.writeFile(path.join(directory, destination), media.data, {
 			encoding: 'base64url',
