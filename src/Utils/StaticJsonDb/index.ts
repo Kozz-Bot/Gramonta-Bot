@@ -17,8 +17,12 @@ type DB<EntityName extends string, DataType extends EntityWithID> = {
  */
 export const useJsonDB = <DataType extends EntityWithID, EntityName extends string>(
 	entityName: EntityName,
-	JsonPath: string
+	inputPath: string
 ) => {
+	const relative = path.relative(process.cwd(), path.resolve(inputPath));
+	const JsonPath = process.env.KOZZ_TOKEN && relative.startsWith('src/')
+		? path.join('.runtime', 'legacy-db', relative)
+		: inputPath;
 	const getDB = () => {
 		let db: DB<EntityName, DataType>;
 		try {

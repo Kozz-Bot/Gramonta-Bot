@@ -9,7 +9,7 @@ const { test } = require('node:test');
 const { Server } = require('socket.io');
 
 const project = path.resolve(__dirname, '..');
-const expected = ['8ball', 'ping'];
+const expected = ['8ball', 'ban', 'faladores', 'group-membership', 'help', 'mute', 'ping', 'reaction-payload-listener', 's'];
 
 function sandbox(t) {
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'gramonta-runtime-'));
@@ -29,12 +29,11 @@ test('Runtime starts with only its external env and replies on the authenticated
 	io.use((socket, next) => next(socket.handshake.auth?.token === token ? undefined : new Error('unauthorized')));
 	io.on('connection', socket => {
 		socket.on('introduction', data => {
-			if (data.role !== 'handler' || !expected.includes(data.name) ||
-				!data.methods.includes('default') || data.aliases.length || registered.has(data.name)) {
+			if (data.role !== 'handler' || registered.has(data.name)) {
 				return socket.emit('introduction_ack', { success: false });
 			}
 			registered.set(data.name, socket);
-			socket.emit('introduction_ack', { success: true, namespace: 'default' });
+			socket.emit('introduction_ack', { success: true, namespace: 'default', protocol: 'runtime-full-v1' });
 		});
 	});
 	const { createServer } = require('node:http');
@@ -57,9 +56,12 @@ test('Runtime starts with only its external env and replies on the authenticated
 		assert.equal(child.exitCode, null, stderr.replaceAll(token, '[redigido]'));
 		await new Promise(resolve => setTimeout(resolve, 50));
 	}
-	assert.deepEqual([...registered.keys()].sort(), expected);
+	for (const name of expected) assert.ok(registered.has(name), name);
+	assert.ok(registered.size >= 45);
+	assert.equal(registered.has('ai'), false);
 	assert.match(stdout, /Gramonta registrado/);
-	for (const [name, socket] of registered) {
+	for (const name of ['8ball', 'ping']) {
+		const socket = registered.get(name);
 		const chatId = 'test@g.us';
 		const message = {
 			id: name, from: 'test-user', to: chatId, chatId,
@@ -103,4 +105,14 @@ test('a token without the Runtime gateway URL fails before connecting', t => {
 	assert.equal(child.status, 1);
 	assert.match(child.stderr, /Configure KOZZ_GATEWAY_URL/);
 	assert.doesNotMatch(child.stdout, /Gramonta registrado/);
+});
+
+test('Runtime entitlement requires a current AI additional grant', () => {
+	const { tenantAiAllowed } = require('../dist/Services/TenantActivation/entitlements');
+	const runtime = { KOZZ_TOKEN: 'generated-by-runtime' };
+	const now = Date.now();
+	assert.equal(tenantAiAllowed(runtime, now), false);
+	assert.equal(tenantAiAllowed({ ...runtime, KOZZ_TENANT_AI_ENABLED: 'true' }, now), false);
+	assert.equal(tenantAiAllowed({ ...runtime, KOZZ_TENANT_AI_ENABLED: 'true', KOZZ_TENANT_PAID_THROUGH: String(now) }, now), false);
+	assert.equal(tenantAiAllowed({ ...runtime, KOZZ_TENANT_AI_ENABLED: 'true', KOZZ_TENANT_PAID_THROUGH: String(now + 1000) }, now), true);
 });

@@ -30,7 +30,7 @@ export const accountAiStatus = (
 };
 
 export const tenantAiAllowed = (env = process.env, now = Date.now()) => {
-	if (!env.KOZZ_TENANT_ID) return true;
+	if (!env.KOZZ_TENANT_ID && !env.KOZZ_TOKEN) return true;
 	if (worker && env === process.env) return worker.allowed(now, true);
 	return hasPaidAi(
 		env.KOZZ_TENANT_AI_ENABLED === 'true',
