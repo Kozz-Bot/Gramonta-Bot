@@ -233,3 +233,84 @@ test('periodic posts preview preserves other groups, waits for approval and refu
 	await assert.rejects(approvalQueue.take(stale, ownerOrigin(r), true, r));
 	assert.equal(settings.groups.length, 3);
 });
+
+test('confirmation requires the original identity and snapshots attachments, quotes and mentions', async t => {
+	const { approvalQueue, ownerOrigin } = require('../dist/Services/OwnerAI/control');
+	const {
+		onCommand,
+	} = require('kozz-module-maker/dist/Socket/Events/Handle/Command');
+	const { EventEmitter } = require('node:events');
+	const fs = require('node:fs'),
+		path = require('node:path'),
+		os = require('node:os');
+	const cwd = process.cwd(),
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), 'confirm-command-'));
+	process.chdir(dir);
+	t.after(() => {
+		process.chdir(cwd);
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+	const received = [];
+	const socket = Object.assign(new EventEmitter(), { connected: true });
+	const commandMethods = {
+		default: {
+			args: {},
+			func: async r => {
+				received.push(r.message);
+			},
+		},
+	};
+	registerOwnerAiModule({
+		name: 'snapshot',
+		commandMethods,
+		socket,
+		executeCommand: onCommand(socket, commandMethods, [], 'snapshot', '', [
+			'kozz-zapo',
+		]),
+	});
+	const original = owner({
+		messageType: 'IMAGE',
+		media: { data: 'original' },
+		quotedMessage: { id: 'quote' },
+		taggedContacts: [{ id: '22@lid' }],
+	});
+	const propose = () =>
+		executeOwnerTool(original, 'owner_execute_command', {
+			module: 'snapshot',
+			method: 'default',
+			chatId: original.message.chatId,
+			immediateArg: '',
+			namedArgs: '{}',
+		});
+	const take = (id, click) =>
+		approvalQueue.take(id, ownerOrigin(original), true, click);
+	await assert.rejects(
+		take((await propose()).approvalId, owner({ from: '33@lid' }))
+	);
+	assert.equal(received.length, 0);
+	const { approvalId } = await propose();
+	original.message.media.data = 'mutated';
+	original.message.quotedMessage.id = 'other';
+	original.message.taggedContacts.length = 0;
+	const result = await take(
+		approvalId,
+		owner({
+			id: 'click',
+			messageType: 'TEXT',
+			media: { data: 'click' },
+			taggedContacts: [{ id: '44@lid' }],
+		})
+	);
+	assert.equal(result.result.invoked, true);
+	assert.equal(received[0].id, 'owner-request');
+	assert.equal(received[0].media.data, 'original');
+	assert.equal(received[0].quotedMessage.id, 'quote');
+	assert.equal(received[0].messageType, 'IMAGE');
+	assert.deepEqual(received[0].taggedContacts, [{ id: '22@lid' }]);
+	const audit = fs
+		.readFileSync('.runtime/owner-ai/audit.jsonl', 'utf8')
+		.trim()
+		.split('\n')
+		.map(JSON.parse);
+	assert.equal(audit.at(-1).status, 'failed_or_unknown');
+});

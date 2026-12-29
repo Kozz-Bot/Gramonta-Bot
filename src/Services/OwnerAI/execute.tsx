@@ -1,3 +1,4 @@
+import { actionStatus } from './receipt';
 import { prepareMedia } from '../OwnerMCP/media';
 import { Line } from 'kozz-module-maker';
 import type { MessageObj } from 'kozz-module-maker/dist/Message';
@@ -49,7 +50,16 @@ const prepare = async (
 	preview: string,
 	perform: (r: MessageObj) => Promise<unknown>
 ) => {
+	const origin = ownerOrigin(r);
+	const { from, boundaryId } = r.message;
 	const action = async (confirmed: MessageObj) => {
+		if (
+			confirmed.message.from !== from ||
+			confirmed.message.boundaryId !== boundaryId ||
+			ownerOrigin(confirmed) !== origin ||
+			!(await ownerAccess(confirmed))
+		)
+			throw new Error('Confirmação indisponível.');
 		assertAgentTool(confirmed, operation, {
 			...(details && typeof details === 'object' ? details : {}),
 			chatId: target,
@@ -57,12 +67,14 @@ const prepare = async (
 		auditOwnerAction(operation, 'started', target);
 		try {
 			const result = await perform(confirmed);
-			const outcome = result as { success?: boolean; invoked?: boolean } | undefined;
+			const receipt = result as
+				{ success?: boolean; invoked?: boolean; status?: string } | undefined;
 			auditOwnerAction(
 				operation,
-				outcome?.success === false || outcome?.invoked === false
+				receipt?.status !== 'uncertain' &&
+					(receipt?.success === false || receipt?.invoked === false)
 					? 'not_completed'
-					: 'completed',
+					: actionStatus(result),
 				target
 			);
 			return result;
@@ -350,6 +362,7 @@ export const executeOwnerTool = async (r: MessageObj, name: string, args: Args) 
 					? r.message.taggedContacts || []
 					: []
 		);
+		const original = structuredClone(r.message);
 		const reminderPreview = reminderInput
 			? `Agendar lembrete em ${target.name} (${target.id})\nDaqui a: ${reminderInput.duration}, contados após confirmar\nTexto: ${reminderInput.text}\nPessoas: ${taggedContacts.map(c => c.publicName || c.id.split('@')[0]).join(', ') || 'quem fez o pedido'}\nAvisar também no privado: ${reminderInput.private ? 'sim' : 'não'}`
 			: undefined;
@@ -363,25 +376,27 @@ export const executeOwnerTool = async (r: MessageObj, name: string, args: Args) 
 				immediateArg,
 				namedArgs,
 				...(artwork ? { artwork } : {}),
-				...(module === 'lembrete' ? { taggedContacts } : {}),
+				taggedContacts,
+				sourceId: original.id,
 			},
 			reminderPreview ||
 				`Executar !${module === 'role' ? 'evento' : module} ${method} ${immediateArg}\nArgumentos nomeados: ${JSON.stringify(namedArgs)}\nDestino dos resultados: ${target.name} (${target.id}).\n${name === 'owner_create_role' ? (artwork ? 'Publicar a arte anexada/citada com marcação de TODOS os participantes e depois o evento nativo do WhatsApp.' : 'Publicar somente o evento nativo do WhatsApp, sem arte.') : 'O módulo pode enviar mensagens ou alterar configurações conforme esse comando.'}`,
 			async confirmed => {
-				await findTarget(confirmed, target.id);
+				if ((await findTarget(confirmed, target.id)).id !== target.id)
+					throw new Error('Destino alterado.');
 				const command: Command = {
 					module,
 					method,
 					immediateArg: immediateArg || null,
 					namedArgs,
-					boundaryId: confirmed.message.boundaryId,
-					boundaryName: confirmed.message.boundaryName,
+					boundaryId: original.boundaryId,
+					boundaryName: original.boundaryName,
 					namespace: 'default',
 					query,
 					taggedContacts,
 					message: {
-						...confirmed.message,
-						id: target.id === r.message.chatId ? r.message.id : '',
+						...original,
+						id: target.id === original.chatId ? original.id : '',
 						chatId: target.id,
 						to: target.id,
 						groupName: target.id.endsWith('@g.us') ? target.name : undefined,
@@ -389,22 +404,26 @@ export const executeOwnerTool = async (r: MessageObj, name: string, args: Args) 
 						quotedMessage:
 							name === 'owner_create_role'
 								? undefined
-								: target.id === r.message.chatId
-									? r.message.quotedMessage
+								: target.id === original.chatId
+									? original.quotedMessage
 									: undefined,
 						media:
 							name === 'owner_create_role'
 								? artwork
-								: target.id === r.message.chatId
-									? r.message.media
+								: target.id === original.chatId
+									? original.media
 									: undefined,
 						messageType:
 							name === 'owner_create_role'
 								? artwork
 									? 'IMAGE'
 									: 'TEXT'
-								: confirmed.message.messageType,
+								: target.id === original.chatId
+									? original.messageType
+									: 'TEXT',
 						taggedContacts,
+						mentionsEveryone: false,
+						taggedConctactFriendlyBody: `!${module} ${query}`,
 						body: `!${module} ${query}`,
 						santizedBody: `!${module} ${query}`,
 					},
