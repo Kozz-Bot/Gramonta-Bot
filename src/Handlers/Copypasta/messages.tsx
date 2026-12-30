@@ -200,11 +200,5 @@ export const CopypastaDeleted = () => {
 };
 
 export const Copypasta = ({ id, text }: { id: string; text: string }) => {
-	return (
-		<>
-			<Line>{id}</Line>
-			<Line />
-			<Line>{text}</Line>
-		</>
-	);
+	return <Line>{`${id}\n\n${text}`}</Line>;
 };

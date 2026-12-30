@@ -45,7 +45,7 @@ const listCopypastas = async (requester: MessageObj) => {
 			<CopypastaListItem number={copypasta.index} name={copypasta.id} />
 		))
 	);
-	return requester.reply(lines.join(''));
+	return requester.reply(lines.join('\n'));
 };
 
 const defaultList = createMethod('default', listCopypastas);

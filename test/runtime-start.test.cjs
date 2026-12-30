@@ -58,6 +58,7 @@ const verifyRuntime = async (t, restored) => {
 		fs.writeFileSync(copypastaFile, JSON.stringify({ copypastas: [
 			{ id: 'teste', index: 0, text: 'Primeira linha\nSegunda linha', dateDeleted: null },
 			{ id: '{{apagada}}', index: 1, text: 'Texto apagado', dateDeleted: 1 },
+			{ id: 'outra', index: 2, text: 'Outro texto', dateDeleted: null },
 		] }));
 	}
 	const aiGrant = restored ? `KOZZ_TENANT_AI_ENABLED=true\nKOZZ_TENANT_PAID_THROUGH=${Date.now() + 60_000}\n` : '';
@@ -99,9 +100,9 @@ const verifyRuntime = async (t, restored) => {
 	const copypastaList = await fetchCopypasta('default', '!copypasta');
 	assert.equal(await fetchCopypasta('list'), copypastaList);
 	if (restored) {
-		assert.equal(copypastaList.trim(), '0 - teste');
+		assert.equal(copypastaList.trim(), '0 - teste\n2 - outra');
 		for (const key of ['teste', '0']) {
-			assert.match(await fetchCopypasta(key), /Primeira linha\nSegunda linha/);
+			assert.equal((await fetchCopypasta(key)).trimEnd(), 'teste\n\nPrimeira linha\nSegunda linha');
 		}
 		assert.match(await fetchCopypasta('1'), /Essa copypasta não existe/);
 	} else {
