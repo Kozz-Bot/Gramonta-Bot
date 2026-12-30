@@ -125,8 +125,10 @@ const fetchCurrentChatContext = async (
 	return Array.isArray(response) ? (response as ChatContextMessage[]) : [];
 };
 
+const managedAi = () => Boolean(process.env.KOZZ_TENANT_ID || process.env.KOZZ_TOKEN);
+
 const logAiTalkError = (e: unknown) => {
-	if (process.env.KOZZ_TENANT_ID) {
+	if (managedAi()) {
 		console.warn('AI fallback talk failed:', isAxiosError(e) ? e.code : 'internal');
 		return;
 	}
@@ -238,7 +240,7 @@ const executeToolCall = async (
 			};
 		}
 
-		if (!process.env.KOZZ_TENANT_ID) console.log(`[AI:tool] generate_image → prompt="${prompt}"`);
+		if (!managedAi()) console.log(`[AI:tool] generate_image → prompt="${prompt}"`);
 		requester.react('🎨');
 		let image;
 		try {
@@ -499,7 +501,7 @@ const runTalk = async (requester: MessageObj, webHistory: Message[] = []) => {
 					(tool.type === 'function' && tool.function.name === 'get_chat_context')
 			)
 		: talkTools.filter(tool =>
-			!process.env.KOZZ_TENANT_ID ||
+			!managedAi() ||
 			tool.type !== 'function' ||
 			tool.function.name !== 'get_tia_message'
 		);

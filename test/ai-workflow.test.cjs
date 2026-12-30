@@ -180,6 +180,31 @@ const fixture = t => {
 		runFresh: () => ai.commandMethods.fallback.func({ ...r }),
 	};
 };
+test('the authenticated Runtime can use local chat tools without exposing legacy Tia tools', async t => {
+	const f = fixture(t);
+	const previous = Object.fromEntries(['KOZZ_TOKEN', 'KOZZ_TENANT_AI_ENABLED', 'KOZZ_TENANT_PAID_THROUGH'].map(key => [key, process.env[key]]));
+	process.env.KOZZ_TOKEN = require('node:crypto').randomUUID();
+	process.env.KOZZ_TENANT_AI_ENABLED = 'true';
+	process.env.KOZZ_TENANT_PAID_THROUGH = String(Date.now() + 60_000);
+	t.after(() => {
+		for (const [key, value] of Object.entries(previous)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+	});
+	let rounds = 0;
+	Fuel.createToolResponseCompletion = async options => {
+		assert.ok(!options.tools.some(tool => tool.function?.name === 'get_tia_message'));
+		if (++rounds === 1) return { responseId: 'runtime', tool_calls: [call('reminder', 'chat_create_reminder', f.reminder)] };
+		const result = JSON.parse(options.messages.find(message => message.role === 'tool').content);
+		assert.equal(result.status, 'scheduled');
+		return { content: 'Lembrete agendado.', tool_calls: [] };
+	};
+	await f.run();
+	assert.equal(rounds, 2);
+	assert.equal(f.store.list('kozz-zapo', '123@g.us').length, 1);
+});
+
 test('one request generates image+audio, feeds generated artwork to a real event and schedules a real reminder; retries/aliases do not duplicate', async t => {
 	const f = fixture(t);
 	const bytes = await require('sharp')({
