@@ -12,7 +12,8 @@ const express = require('express');
 const { WebSocket } = require('ws');
 const { createAutomationPortal } = require('../dist/Services/Automate/web');
 const { parseCommandInput } = require('../dist/Services/Automate/operations');
-const { io } = require('kozz-module-maker/node_modules/socket.io-client');
+const { createRequire } = require('node:module');
+const { io } = createRequire(require.resolve('kozz-module-maker'))('socket.io-client');
 const { probe } = require('../dist/Services/TenantActivation/zapo-manager');
 const {
 	tenantCommands,
@@ -339,6 +340,7 @@ test(
 		assert.deepEqual(aiCatalogue.data.find(item => item.name === 'ai').methods, [
 			'fallback',
 		]);
+		assert.equal(aiCatalogue.data.some(item => ['coins', 'cnpj'].includes(item.name)), false);
 		assert.deepEqual(
 			aiCatalogue.data.find(item => item.name === 'antitag').methods,
 			['default', 'cancel', 'help']
@@ -348,7 +350,6 @@ test(
 			'autostatus',
 			'ban',
 			'clima',
-			'coins',
 			'lembrete',
 			'meme',
 			'role',
@@ -433,12 +434,6 @@ test(
 		});
 		assert.equal(event[1].data.status, 'handled');
 		assert.match((await eventHelp)[0].body, /!evento/);
-		const restricted = await api('commands/run', {
-			body: { chatId, command: '!coins' },
-			key: 'coins',
-		});
-		assert.equal(restricted[0], 503);
-		assert.equal(restricted[1].code, 'command_integration_required');
 		const send = { chatId, text: 'Test' };
 		assert.equal((await api('messages', { body: send }))[0], 400);
 		const delivery = await api('messages', { body: send, key: 'send' });

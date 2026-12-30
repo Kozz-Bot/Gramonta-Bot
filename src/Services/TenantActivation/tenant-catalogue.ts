@@ -22,8 +22,6 @@ export const tenantCatalogue: Record<string, Starter> = {
 	ban: () => require('../../Handlers/Ban').startBanHandler(),
 	botoes: () => require('../../Handlers/Buttons').startButtonsHandler(),
 	clima: () => require('../../Handlers/Weather').startWeatherHandler(),
-	cnpj: () => require('../../Handlers/CNPJ').startCNPJInstance(workerBoundary()),
-	coins: () => require('../../Handlers/CalvoCoins').startCoinsHandler(),
 	copypasta: () => require('../../Handlers/Copypasta').startCopypastaHandler(),
 	debug: () => require('../../Handlers/Debug').startDebugHandler(),
 	del: () => require('../../Handlers/DeleteTest').startDeleteTestHandler(),
@@ -71,14 +69,6 @@ export const tenantIntegrationRequirement = (
 ) => {
 	const coins = env.COINS_API_BASE_URL && env.COINS_TOKEN;
 	switch (name) {
-		case 'coins':
-			if (!coins)
-				return 'Requer uma integração CalvoBank própria para esta instância.';
-			break;
-		case 'cnpj':
-			if (!coins || !env.API_BRASIL_BEARER || !env.API_BRASIL_DEVICE_TOKEN)
-				return 'Requer CalvoBank e API Brasil configurados para esta instância.';
-			break;
 		case 'news':
 			if (!coins && (method === undefined || method === 'fallback'))
 				return 'A busca de notícias requer CalvoBank. Use !news today para as manchetes.';

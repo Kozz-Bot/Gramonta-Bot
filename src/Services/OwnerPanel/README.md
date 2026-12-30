@@ -114,8 +114,7 @@ O painel indica as integrações que dependem de configuração. O operador pode
 definir em `bot/.integrations.env` no diretório privado da ativação um endpoint
 CalvoBank isolado com `COINS_API_BASE_URL` e `COINS_TOKEN`, o servidor RPG com
 `CHAT_RPG_BASE_URL` e `CHAT_RPG_TOKEN`, ou `SPOTIFY_REFRESH_TOKEN` da conta da
-instância. `!cnpj` também exige `API_BRASIL_BEARER` e
-`API_BRASIL_DEVICE_TOKEN`. Reinicie o bot da instância após alterar o arquivo.
+instância. Reinicie o bot da instância após alterar o arquivo.
 A consulta `!news today` pode usar o provedor comum, e a busca de notícias usa
 o CalvoBank da instância. O envio de avisos por `!updates` é uma função da
 infraestrutura do Gramonta.

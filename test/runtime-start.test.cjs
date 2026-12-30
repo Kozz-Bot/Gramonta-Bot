@@ -20,7 +20,7 @@ function sandbox(t) {
 	return { directory, app };
 }
 
-test('Runtime starts with only its external env and replies on the authenticated listener', { timeout: 25_000 }, async t => {
+const verifyRuntime = async (t, restored) => {
 	const { directory, app } = sandbox(t);
 	const io = new Server();
 	const token = randomBytes(32).toString('base64url');
@@ -45,7 +45,17 @@ test('Runtime starts with only its external env and replies on the authenticated
 	const endpoint = `http://127.0.0.1:${server.address().port}`;
 	const envFile = path.join(directory, 'module.env');
 	const state = path.join(directory, 'state');
-	fs.writeFileSync(envFile, `KOZZ_GATEWAY_URL=${endpoint}\nKOZZ_TOKEN=${token}\nKOZZ_MODULE_STATE_DIR=${state}\n`, { mode: 0o600 });
+	if (restored) {
+		const { defaults } = require('../dist/Services/AutoTramonta/engine');
+		const { createAutoStore } = require('../dist/Services/AutoTramonta/store');
+		const { createGroupSettingsStore } = require('../dist/Services/PeriodicStatus/groups');
+		createAutoStore(path.join(state, 'autotramonta')).save({
+			...defaults(), ownerIds: ['15550002409@s.whatsapp.net'],
+		});
+		createGroupSettingsStore(path.join(state, 'periodic-status')).save({ enabled: false, groups: [] });
+	}
+	const aiGrant = restored ? `KOZZ_TENANT_AI_ENABLED=true\nKOZZ_TENANT_PAID_THROUGH=${Date.now() + 60_000}\n` : '';
+	fs.writeFileSync(envFile, `KOZZ_GATEWAY_URL=${endpoint}\nKOZZ_TOKEN=${token}\nKOZZ_MODULE_STATE_DIR=${state}\n${aiGrant}`, { mode: 0o600 });
 	const env = { HOME: directory, PATH: process.env.PATH, LANG: 'C.UTF-8', GATEWAY_URL: 'http://127.0.0.1:9' };
 	const child = spawn(process.execPath, [`--env-file=${envFile}`, 'dist/index.js'], { cwd: app, env });
 	t.after(() => child.kill());
@@ -59,8 +69,27 @@ test('Runtime starts with only its external env and replies on the authenticated
 	}
 	for (const name of expected) assert.ok(registered.has(name), name);
 	assert.ok(registered.size >= 45);
-	assert.equal(registered.has('ai'), false);
+	assert.equal(registered.has('ai'), restored);
+	assert.equal(registered.has('autotramonta'), restored);
+	assert.equal(registered.has('autostatus'), restored);
+	assert.equal(registered.has('periodic-status'), false);
+	assert.equal(registered.has('coins'), false);
+	assert.equal(registered.has('cnpj'), false);
 	assert.match(stdout, /Gramonta registrado/);
+	if (restored) {
+		for (const name of ['autostatus', 'autotramonta']) {
+			const socket = registered.get(name);
+			const owner = '15550002409@s.whatsapp.net';
+			const body = `!${name} help`;
+			const message = { id: name, body, from: owner, to: owner, chatId: owner,
+				contact: { id: owner }, timestamp: Date.now(), fromHostAccount: true,
+				boundaryName: 'kozz-zapo', boundaryId: 'test', namespace: 'default' };
+			const reply = once(socket, 'reply_with_text', { signal: AbortSignal.timeout(5000) });
+			socket.emit('command', { module: name, method: 'help', query: '', namedArgs: {},
+				message, boundaryId: 'test', boundaryName: 'kozz-zapo', namespace: 'default' });
+			assert.match((await reply)[0].body, new RegExp(name, 'i'));
+		}
+	}
 	for (const name of ['8ball', 'ping']) {
 		const socket = registered.get(name);
 		const chatId = 'test@g.us';
@@ -137,7 +166,11 @@ test('Runtime starts with only its external env and replies on the authenticated
 	assert.deepEqual(await once(rejected, 'close', { signal: AbortSignal.timeout(5000) }), [1, null]);
 	assert.match(rejectedOutput, /gateway do Runtime não confirmou/);
 	assert.doesNotMatch(rejectedOutput, /Gramonta registrado/);
-});
+};
+
+test('Runtime starts with only its external env and replies on the authenticated listener', { timeout: 25_000 }, t => verifyRuntime(t, false));
+
+test('Runtime reads persisted automation JSON and registers AI only with its active grant', { timeout: 25_000 }, t => verifyRuntime(t, true));
 
 test('a token without the Runtime gateway URL fails before connecting', t => {
 	const { directory, app } = sandbox(t);

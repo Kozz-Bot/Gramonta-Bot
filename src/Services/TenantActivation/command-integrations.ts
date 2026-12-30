@@ -6,8 +6,6 @@ import { pairingRoot } from './pairing';
 const integrationKeys = [
 	'COINS_API_BASE_URL',
 	'COINS_TOKEN',
-	'API_BRASIL_BEARER',
-	'API_BRASIL_DEVICE_TOKEN',
 	'CHAT_RPG_BASE_URL',
 	'CHAT_RPG_TOKEN',
 	'SPOTIFY_REFRESH_TOKEN',
