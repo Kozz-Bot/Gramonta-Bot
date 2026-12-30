@@ -13,7 +13,8 @@ export const Help = () => {
 			<Line>
 				<ForEach
 					data={[
-						{ command: '!copypasta list', description: 'Lista todas as copypastas' },
+						{ command: '!copypasta', description: 'Lista as copypastas salvas' },
+						{ command: '!copypasta list', description: 'Mostra a mesma lista' },
 						{
 							command: '!copypasta {{name}}',
 							description: 'Obtém copypasta pelo nome',
@@ -114,6 +115,13 @@ export const CopypastaListItem = ({
 		</Line>
 	);
 };
+
+export const EmptyCopypastaList = () => (
+	<Line>
+		Não há copypastas salvas. Para adicionar uma, responda a uma mensagem de texto
+		com <Bold>!copypasta add NOME</Bold> e troque NOME pelo nome que quiser.
+	</Line>
+);
 
 export const NeedsQuote = () => {
 	return (

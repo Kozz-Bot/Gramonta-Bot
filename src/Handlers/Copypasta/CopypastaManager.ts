@@ -39,24 +39,24 @@ export const addCopypasta = (copypasta: Pick<Copypasta, ObligatoryProperties>) =
 };
 
 export const getCopypastaById = (id: string): Copypasta | undefined => {
-	return copypastasDB.getEntityById(id);
-};
-
-export const getCopypastaByIndex = (index: number) => {
-	return copypastasDB.getAllEntities().find(c => c.index === index);
+	const copypasta = copypastasDB.getEntityById(id);
+	return copypasta?.dateDeleted ? undefined : copypasta;
 };
 
 export const getCopypastasList = () => {
 	return copypastasDB.getAllEntities().filter(copy => !copy.dateDeleted);
 };
 
+export const getCopypastaByIndex = (index: number) => {
+	return getCopypastasList().find(c => c.index === index);
+};
+
 export const searchCopypastaByName = (name: string) => {
-	return copypastasDB.getAllEntities().filter(c => c.id.includes(name));
+	return getCopypastasList().filter(c => c.id.includes(name));
 };
 
 export const searchCopypastaByContent = (content: string) => {
-	return copypastasDB
-		.getAllEntities()
+	return getCopypastasList()
 		.filter(c => c.id.includes(content))
 		.map(find => ({
 			...find,

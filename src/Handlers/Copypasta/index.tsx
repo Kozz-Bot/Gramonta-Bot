@@ -1,4 +1,5 @@
-import { MethodMap, createMethod, createModule } from 'kozz-module-maker';
+import { createMethod, createModule } from 'kozz-module-maker';
+import type { MessageObj } from 'kozz-module-maker/dist/Message';
 import {
 	Copypasta,
 	CopypastaAdded,
@@ -6,6 +7,7 @@ import {
 	CopypastaSearchResult,
 	CopypastaSearchResultDeep,
 	CopypastaListItem,
+	EmptyCopypastaList,
 	InvalidCopypasta,
 	NeedsQuote,
 	NeedsQuery,
@@ -32,18 +34,22 @@ const idCompare = (idA: string, idB: string) => {
 	return sanitizedIdA === sanitizedIdB;
 };
 
-const help = createMethod('default', requester => <Help />);
+const help = createMethod('help', requester => requester.reply(<Help />));
 
-const list = createMethod('list', async requester => {
-	const copypastaList = getCopypastasList();
-	const responsePromises = copypastaList.map(copypasta => (
-		<CopypastaListItem number={copypasta.index} name={copypasta.id} />
-	));
+const listCopypastas = async (requester: MessageObj) => {
+	const copypastas = getCopypastasList();
+	if (!copypastas.length) return requester.reply(<EmptyCopypastaList />);
 
-	const response = await Promise.all(responsePromises);
+	const lines = await Promise.all(
+		copypastas.map(copypasta => (
+			<CopypastaListItem number={copypasta.index} name={copypasta.id} />
+		))
+	);
+	return requester.reply(lines.join(''));
+};
 
-	requester.reply(response.join(''));
-});
+const defaultList = createMethod('default', listCopypastas);
+const list = createMethod('list', listCopypastas);
 
 const add = createMethod('add', requester => {
 	if (!requester.message.quotedMessage) {
@@ -176,6 +182,7 @@ export const startCopypastaHandler = () => {
 			boundariesToHandle: ['*'],
 			methods: {
 				...help,
+				...defaultList,
 				...list,
 				...add,
 				...get,

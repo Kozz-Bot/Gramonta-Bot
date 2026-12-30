@@ -9,7 +9,7 @@ const { test } = require('node:test');
 const { Server } = require('socket.io');
 
 const project = path.resolve(__dirname, '..');
-const expected = ['8ball', 'ban', 'faladores', 'group-membership', 'help', 'mute', 'ping', 'reaction-payload-listener', 's', 'save'];
+const expected = ['8ball', 'ban', 'copypasta', 'faladores', 'group-membership', 'help', 'mute', 'ping', 'reaction-payload-listener', 's', 'save'];
 
 function sandbox(t) {
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'gramonta-runtime-'));
@@ -45,6 +45,7 @@ const verifyRuntime = async (t, restored) => {
 	const endpoint = `http://127.0.0.1:${server.address().port}`;
 	const envFile = path.join(directory, 'module.env');
 	const state = path.join(directory, 'state');
+	const copypastaFile = path.join(state, 'legacy-db/src/Handlers/Copypasta/Copypastas.json');
 	if (restored) {
 		const { defaults } = require('../dist/Services/AutoTramonta/engine');
 		const { createAutoStore } = require('../dist/Services/AutoTramonta/store');
@@ -53,6 +54,11 @@ const verifyRuntime = async (t, restored) => {
 			...defaults(), ownerIds: ['15550002409@s.whatsapp.net'],
 		});
 		createGroupSettingsStore(path.join(state, 'periodic-status')).save({ enabled: false, groups: [] });
+		fs.mkdirSync(path.dirname(copypastaFile), { recursive: true });
+		fs.writeFileSync(copypastaFile, JSON.stringify({ copypastas: [
+			{ id: 'teste', index: 0, text: 'Primeira linha\nSegunda linha', dateDeleted: null },
+			{ id: '{{apagada}}', index: 1, text: 'Texto apagado', dateDeleted: 1 },
+		] }));
 	}
 	const aiGrant = restored ? `KOZZ_TENANT_AI_ENABLED=true\nKOZZ_TENANT_PAID_THROUGH=${Date.now() + 60_000}\n` : '';
 	fs.writeFileSync(envFile, `KOZZ_GATEWAY_URL=${endpoint}\nKOZZ_TOKEN=${token}\nKOZZ_MODULE_STATE_DIR=${state}\n${aiGrant}`, { mode: 0o600 });
@@ -76,6 +82,33 @@ const verifyRuntime = async (t, restored) => {
 	assert.equal(registered.has('coins'), false);
 	assert.equal(registered.has('cnpj'), false);
 	assert.match(stdout, /Gramonta registrado/);
+	const copypastaSocket = registered.get('copypasta');
+	const fetchCopypasta = async (method, command = `!copypasta ${method}`) => {
+		const chatId = 'test@g.us';
+		const message = { id: `copypasta-${method}`, body: command, from: 'test-user', to: chatId, chatId,
+			contact: { id: 'test-user' }, timestamp: Date.now(), fromHostAccount: false,
+			boundaryName: 'kozz-zapo', boundaryId: 'test', namespace: 'default' };
+		const received = once(copypastaSocket, 'reply_with_text', { signal: AbortSignal.timeout(5000) });
+		copypastaSocket.emit('command', { module: 'copypasta', method, query: '', namedArgs: {},
+			message, boundaryId: 'test', boundaryName: 'kozz-zapo', namespace: 'default' });
+		const [reply] = await received;
+		assert.equal(reply.quoteId, message.id);
+		assert.equal(reply.chatId, chatId);
+		return reply.body;
+	};
+	const copypastaList = await fetchCopypasta('default', '!copypasta');
+	assert.equal(await fetchCopypasta('list'), copypastaList);
+	if (restored) {
+		assert.equal(copypastaList.trim(), '0 - teste');
+		for (const key of ['teste', '0']) {
+			assert.match(await fetchCopypasta(key), /Primeira linha\nSegunda linha/);
+		}
+		assert.match(await fetchCopypasta('1'), /Essa copypasta não existe/);
+	} else {
+		assert.match(copypastaList, /Não há copypastas salvas/);
+		assert.equal(fs.existsSync(copypastaFile), false);
+	}
+	assert.match(await fetchCopypasta('help'), /!copypasta list/);
 	if (restored) {
 		for (const name of ['autostatus', 'autotramonta']) {
 			const socket = registered.get(name);
